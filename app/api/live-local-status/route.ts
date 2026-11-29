@@ -11,7 +11,7 @@ type ScheduledJob = { datetime: string; filename: string }
 export async function GET() {
   // Run Flask + SRS checks in parallel — Flask for scheduled jobs, SRS for active publishers
   // OBS streams bypass Flask entirely, so SRS is the authoritative live source
-  const srsBase = STUDIO_BASE.replace(':3500', ':1985')
+  const srsBase = process.env.SRS_API_URL ?? STUDIO_BASE.replace(':3500', ':1985')
   // Append _ts to defeat Next.js in-flight fetch deduplication (same URL = shared Response)
   const ts = Date.now()
 
