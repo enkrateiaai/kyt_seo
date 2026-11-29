@@ -99,7 +99,7 @@ const html = `<!doctype html>
   </head>
   <body>
     <div class="player-shell">
-      <video id="player" controls autoplay playsinline></video>
+      <video id="player" controls autoplay playsinline muted></video>
 
       <div id="loading-screen" class="overlay" hidden>
         <div class="overlay-copy">
@@ -140,6 +140,7 @@ const html = `<!doctype html>
       let probeInFlight = false;
       let consecutiveLiveDetections = 0;
       let consecutiveOfflineDetections = 0;
+      let hadPriorFailure = false; // retry immediately after first failed attempt
       const START_THRESHOLD = 2;
       const STOP_THRESHOLD = 3;
       // After 25s of loading without playback, swap subtitle to a calmer message
@@ -235,6 +236,7 @@ const html = `<!doctype html>
         offlineScreen.hidden = false;
         loadingSince = 0;
         loadingHinted = false;
+        hadPriorFailure = true;
         consecutiveLiveDetections = 0;
         consecutiveOfflineDetections = 0;
       }
@@ -367,9 +369,11 @@ const html = `<!doctype html>
             // First segments have been requested — make video visible but stay on
             // loading overlay until the first frame is actually decoded.
             player.style.visibility = "visible";
+            // Show controls immediately so the user can press Play if autoplay is blocked.
+            player.controls = true;
             bindFirstFrameOrFallback(player, false);
             player.play().catch(() => {
-              // user can press play
+              // Autoplay blocked — controls are already visible, user can press play.
             });
           });
           // CRITICAL: do NOT showOffline() on a transient fatal error while we're
@@ -427,8 +431,10 @@ const html = `<!doctype html>
               showOffline();
             }
           } else {
-            // Idle → consider starting the player
-            if (consecutiveLiveDetections >= START_THRESHOLD) {
+            // Idle → consider starting the player.
+            // After a prior failure use threshold 1 so we retry on the very next live ping.
+            const threshold = hadPriorFailure ? 1 : START_THRESHOLD;
+            if (consecutiveLiveDetections >= threshold) {
               startPlayer();
             }
           }
