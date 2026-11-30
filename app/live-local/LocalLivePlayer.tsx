@@ -1,12 +1,12 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 const STATUS_URL = '/api/live-local-status'
 
 type StatusPayload = {
   live?: boolean
-  next?: { at: string; filename: string } | null
+  next?: { at: string; filename: string | null; mode?: 'video' | 'live' } | null
   error?: string
 }
 
@@ -42,11 +42,34 @@ function stripExt(name: string): string {
   return name.replace(/\.[^.]+$/, '')
 }
 
+// Feste Live-Slot-Zeiten (Europe/Berlin): 10:00 taeglich, 20:30 am Sonntag.
+// Sie dienen als Fallback, falls die Studio-Liste keinen passenden Termin
+// liefert (Catherine 2026-11-30).
+const FIXED_LIVE_SLOTS: Array<{ hour: number; minute: number; weekdays: number[] }> = [
+  { hour: 10, minute: 0, weekdays: [0, 1, 2, 3, 4, 5, 6] },
+  { hour: 20, minute: 30, weekdays: [0] },
+]
+
+function nextFixedLiveSlot(now: Date): Date | null {
+  for (let dayOffset = 0; dayOffset <= 14; dayOffset++) {
+    const day = new Date(now)
+    day.setDate(day.getDate() + dayOffset)
+    day.setHours(0, 0, 0, 0)
+    for (const slot of FIXED_LIVE_SLOTS) {
+      if (!slot.weekdays.includes(day.getDay())) continue
+      const dt = new Date(day)
+      dt.setHours(slot.hour, slot.minute, 0, 0)
+      if (dt.getTime() > now.getTime()) return dt
+    }
+  }
+  return null
+}
+
 export default function LocalLivePlayer() {
   const [streamState, setStreamState] = useState<'checking' | 'live' | 'offline'>('checking')
   const [statusText, setStatusText] = useState('Prüfe den lokalen Stream...')
   const [iframeKey, setIframeKey] = useState(() => Date.now())
-  const [nextStream, setNextStream] = useState<{ at: string; filename: string } | null>(null)
+  const [nextStream, setNextStream] = useState<{ at: string; filename: string | null; mode?: 'video' | 'live' } | null>(null)
   const [now, setNow] = useState(() => Date.now())
 
   // Poll backend for stream status + next scheduled job
@@ -97,10 +120,29 @@ export default function LocalLivePlayer() {
     return () => window.clearInterval(id)
   }, [])
 
-  const nextAt = nextStream ? new Date(nextStream.at).getTime() : null
+  // Der Countdown zeigt den naechsten Termin. Quelle ist die Studio-Liste;
+  // stimmt dort der naechste Slot NICHT mit den festen Live-Zeiten ueberein
+  // (veraltete Studio-Liste), gewinnen die festen Zeiten 10:00 / 20:30 So.
+  const studioNextAt = nextStream ? new Date(nextStream.at).getTime() : null
+  const fixedNext = useMemo(() => nextFixedLiveSlot(new Date(now)), [now])
+  const fixedNextAt = fixedNext ? fixedNext.getTime() : null
+
+  const useFixed =
+    fixedNextAt !== null &&
+    (studioNextAt === null || Math.abs(fixedNextAt - studioNextAt) > 60 * 60 * 1000)
+
+  const nextAt = useFixed ? fixedNextAt : studioNextAt
+  const nextAt = useFixed ? fixedNextAt : studioNextAt
+  // Anzeige-Quelle: im Fallback der feste Slot, sonst der Studio-Eintrag.
+  const shownAt = useFixed
+    ? fixedNext
+    : nextStream
+      ? new Date(nextStream.at)
+      : null
+  const shownIsLiveSession = !useFixed && nextStream?.mode === 'live'
   const msUntil = nextAt !== null ? nextAt - now : null
   const isImminent = msUntil !== null && msUntil <= 10 * 60 * 1000 && msUntil > 0
-  const hasCountdown = nextStream && msUntil !== null && msUntil > 0
+  const hasCountdown = nextAt !== null && msUntil !== null && msUntil > 0
 
   return (
     <section
@@ -225,7 +267,8 @@ export default function LocalLivePlayer() {
                     letterSpacing: 0.2,
                   }}
                 >
-                  {formatBerlinWeekday(nextStream!.at)} · {formatBerlinTime(nextStream!.at)} Uhr
+                  {shownAt ? formatBerlinWeekday(shownAt.toISOString()) : ''} · {shownAt ? formatBerlinTime(shownAt.toISOString()) : ''} Uhr
+                  {shownIsLiveSession ? ' · Live-Session' : ''}
                 </div>
 
 

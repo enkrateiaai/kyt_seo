@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic'
 const STUDIO_BASE = process.env.STUDIO_API_URL ?? 'http://100.117.19.15:3500'
 const STUDIO_TOKEN = process.env.STUDIO_API_TOKEN ?? ''
 
-type ScheduledJob = { datetime: string; filename: string }
+type ScheduledJob = { datetime: string; filename: string | null; mode?: string }
 
 export async function GET() {
   // Run Flask + SRS checks in parallel — Flask for scheduled jobs, SRS for active publishers
@@ -54,7 +54,14 @@ export async function GET() {
   const now = Date.now()
   const next =
     jobs
-      .map((j) => ({ at: j.datetime, filename: j.filename }))
+      .map((j) => ({
+        at: j.datetime,
+        filename: j.filename,
+        // mode live = Live-Session ohne Datei, video = Mediathek-Video.
+        // Der Mode wird mitgeschickt, damit die Live-Seite Video- und
+        // Live-Slots korrekt unterscheiden kann (Catherine 2026-11-30).
+        mode: j.mode === 'live' ? 'live' : 'video',
+      }))
       .filter((j) => {
         const t = new Date(j.at).getTime()
         return Number.isFinite(t) && t > now
