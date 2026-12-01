@@ -46,6 +46,8 @@ function stripExt(name: string): string {
 // Sie dienen als Fallback, falls die Studio-Liste keinen passenden Termin
 // liefert (Catherine 2026-11-30).
 const FIXED_LIVE_SLOTS: Array<{ hour: number; minute: number; weekdays: number[] }> = [
+  { hour: 6, minute: 30, weekdays: [1, 2, 3, 4, 5] },
+  { hour: 7, minute: 0, weekdays: [0, 6] },
   { hour: 10, minute: 0, weekdays: [0, 1, 2, 3, 4, 5, 6] },
   { hour: 20, minute: 30, weekdays: [0] },
 ]
@@ -120,18 +122,17 @@ export default function LocalLivePlayer() {
     return () => window.clearInterval(id)
   }, [])
 
-  // Der Countdown zeigt den naechsten Termin. Quelle ist die Studio-Liste;
-  // stimmt dort der naechste Slot NICHT mit den festen Live-Zeiten ueberein
-  // (veraltete Studio-Liste), gewinnen die festen Zeiten 10:00 / 20:30 So.
+  // Der Countdown zeigt den naechsten Termin. Quelle der Wahrheit ist die
+  // Studio-Liste (/api/live-local-status -> Studio-Schedule). Die festen Zeiten
+  // sind NUR der Fallback, wenn die Studio-Liste keinen Termin liefert.
   const studioNextAt = nextStream ? new Date(nextStream.at).getTime() : null
   const fixedNext = useMemo(() => nextFixedLiveSlot(new Date(now)), [now])
   const fixedNextAt = fixedNext ? fixedNext.getTime() : null
 
-  const useFixed =
-    fixedNextAt !== null &&
-    (studioNextAt === null || Math.abs(fixedNextAt - studioNextAt) > 60 * 60 * 1000)
+  // Solange die Studio-Liste einen Termin liefert, wird dieser angezeigt -
+  // unabhaengig davon, ob er auf 06:30 / 07:00 / 10:00 / 20:30 faellt.
+  const useFixed = fixedNextAt !== null && studioNextAt === null
 
-  const nextAt = useFixed ? fixedNextAt : studioNextAt
   const nextAt = useFixed ? fixedNextAt : studioNextAt
   // Anzeige-Quelle: im Fallback der feste Slot, sonst der Studio-Eintrag.
   const shownAt = useFixed
@@ -268,7 +269,6 @@ export default function LocalLivePlayer() {
                   }}
                 >
                   {shownAt ? formatBerlinWeekday(shownAt.toISOString()) : ''} · {shownAt ? formatBerlinTime(shownAt.toISOString()) : ''} Uhr
-                  {shownIsLiveSession ? ' · Live-Session' : ''}
                 </div>
 
 
