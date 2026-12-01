@@ -30,6 +30,9 @@ interface Playlist {
   loading?: boolean
   page?: number
   error?: string | null
+  visibleForCustomers?: boolean
+  visibleForNonCustomers?: boolean
+  publicPreview?: boolean
 }
 
 interface SearchResult {
@@ -69,11 +72,17 @@ export default function YouTubeGallery({ isMember, isLoggedIn, initialPlaylists 
   const filterRef = useRef<HTMLDivElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const publicPreviewPlaylistId = playlists[0]?.id ?? null
-  // Probe playlist (first one) is only visible to logged-out users.
-  // Logged-in users — members or not — see only member-tier content.
-  const filteredPlaylists = isLoggedIn && publicPreviewPlaylistId !== null
-    ? playlists.filter((playlist) => playlist.id !== publicPreviewPlaylistId)
-    : playlists
+  // Sichtbarkeit pro Playlist (Quelle: Redis-Key 'playlists'):
+  // - visibleForCustomers === false -> Playlist nur fuer nicht eingeloggte Besucher
+  // - publicPreview === true        -> Videos sind fuer alle abspielbar (oeffentlich)
+  const isPublicPlaylist = (playlist: Playlist) =>
+    playlist.id === publicPreviewPlaylistId || playlist.publicPreview === true
+  // Eingeloggte Besucher sehen nur Playlists mit visibleForCustomers !== false.
+  // Nicht eingeloggte Besucher sehen alle Playlists; oeffentlich abspielbar sind
+  // die Videos von publicPreview-Playlists (plus /api/free-videos).
+  const filteredPlaylists = playlists.filter((playlist) =>
+    isLoggedIn ? playlist.visibleForCustomers !== false : true
+  )
   const effectiveSelectedPlaylistId =
     selectedPlaylistId !== null && filteredPlaylists.some((playlist) => playlist.id === selectedPlaylistId)
       ? selectedPlaylistId
@@ -209,7 +218,7 @@ export default function YouTubeGallery({ isMember, isLoggedIn, initialPlaylists 
   }
 
   const handleVideoClick = (video: Video, playlist: Playlist) => {
-    const isPublicPreviewPlaylist = playlist.id === publicPreviewPlaylistId
+    const isPublicPreviewPlaylist = isPublicPlaylist(playlist)
     const isLocked = !isPublicPreviewPlaylist && !memberAccess && !freeIds.has(video.id)
     if (isLocked) {
       window.open('https://www.charan-amrit-kaur.de/yoga-tribe/', '_blank')
@@ -971,7 +980,7 @@ export default function YouTubeGallery({ isMember, isLoggedIn, initialPlaylists 
               {!playlist.loading && !playlist.error && pageVideos.length > 0 && (
                 <div className="v-grid">
                   {pageVideos.map(video => {
-                    const isPublicPreviewPlaylist = playlist.id === publicPreviewPlaylistId
+                    const isPublicPreviewPlaylist = isPublicPlaylist(playlist)
                     const isFreeVideo = isPublicPreviewPlaylist || freeIds.has(video.id)
                     const isLocked = !isPublicPreviewPlaylist && !memberAccess && !isFreeVideo
                     const isActive = activeVideo?.id === video.id && activePlaylistId === playlist.id
