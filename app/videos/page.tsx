@@ -22,6 +22,7 @@ export default async function VideosPage() {
     playlistId: string
     visibleForCustomers?: boolean
     visibleForNonCustomers?: boolean
+    publicPreview?: boolean
   }> = []
   try {
     const raw = await redis.get('playlists')
@@ -34,6 +35,7 @@ export default async function VideosPage() {
           playlistId: p.playlistId,
           visibleForCustomers: p.visibleForCustomers,
           visibleForNonCustomers: p.visibleForNonCustomers,
+          publicPreview: p.publicPreview,
         }))
       }
     }
