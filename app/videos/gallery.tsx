@@ -44,12 +44,17 @@ interface SearchResult {
 interface Props {
   isMember: boolean
   isLoggedIn: boolean
+  // SSR-Vorabdaten: damit die Playlist-Ueberschriften auch ohne JavaScript
+  // im HTML stehen (Chat-Vorschau / Bot-Preview, 2026-12-01).
+  initialPlaylists?: Playlist[]
 }
 
 const PAGE_SIZE = 9
 
-export default function YouTubeGallery({ isMember, isLoggedIn }: Props) {
-  const [playlists, setPlaylists] = useState<Playlist[]>([])
+export default function YouTubeGallery({ isMember, isLoggedIn, initialPlaylists }: Props) {
+  const [playlists, setPlaylists] = useState<Playlist[]>(
+    (initialPlaylists ?? []).map(p => ({ ...p, videos: [], loading: true, page: 0, error: null }))
+  )
   const [activeVideo, setActiveVideo] = useState<Video | null>(null)
   const [activePlaylistId, setActivePlaylistId] = useState<number | null>(null)
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<number | null>(null)
