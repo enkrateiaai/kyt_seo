@@ -17,6 +17,7 @@ Aufruf: kyt-slot-filler.py [--dry-run] [--days N]
 import argparse
 import datetime
 import json
+import random
 import subprocess
 import sys
 import urllib.error
@@ -58,16 +59,25 @@ def api(path, method="GET", body=None):
     return json.loads(raw) if raw.strip() else {}
 
 
-def newest_video():
+def media_pool(size=10):
+    """Die N neuesten Videos der Mediathek als Auswahl-Pool.
+
+    Frueher wurde immer exakt die neueste Datei genommen - damit war jeder
+    Slot mit demselben Video belegt. Jetzt wird pro Slot zufaellig aus dem
+    Pool gewaehlt (wie die Random-Auto-Fill-Funktion der Studio-UI).
+    """
     files = api("/api/files")
     if isinstance(files, dict):
         files = files.get("files") or files.get("items") or []
-    files = [f for f in files if isinstance(f, dict) and (f.get("filename") or f.get("name"))]
-    if not files:
-        return None
-    files.sort(key=lambda f: float(f.get("mtime") or 0))
-    last = files[-1]
-    return last.get("filename") or last.get("name")
+    entries = []
+    for f in files:
+        if not isinstance(f, dict):
+            continue
+        name = f.get("filename") or f.get("name")
+        if name:
+            entries.append((float(f.get("mtime") or 0), name))
+    entries.sort(key=lambda p: p[0])
+    return [name for _, name in entries[-size:]]
 
 
 def parse_dt(raw):
@@ -110,6 +120,8 @@ def main():
                     help="auch Slot 3 (So 20:30) als Live-Session planen")
     ap.add_argument("--live-days", type=int, default=28,
                     help="Horizont fuer Slot 3 (So 20:30); laenger als die Video-Slots")
+    ap.add_argument("--video-pool", type=int, default=10,
+                    help="aus wie vielen der neuesten Videos zufaellig gewaehlt wird")
     args = ap.parse_args()
 
     status = api("/api/stream/status")
@@ -144,11 +156,14 @@ def main():
     else:
         print("  laufender Stream aktiv - kein Cleanup")
 
-    # 2) Neue Datei aus der Mediathek fuer die Video-Slots.
-    video = newest_video()
-    if not video:
+    # 2) Zufaellige Videos aus der Mediathek fuer die Video-Slots.
+    #    Bestehende Slots werden nicht angefasst - es werden nur fehlende angelegt.
+    pool = media_pool(args.video_pool)
+    if not pool:
         print("  WARN Mediathek leer - keine Video-Slots geplant")
-    print(f"  Mediathek-Datei: {video}")
+    print(f"  Mediathek-Pool: {len(pool)} Video(s) - Auswahl zufaellig")
+    queue = list(pool)
+    random.shuffle(queue)
 
     # 3) Fehlende Slots der naechsten N Tage anlegen.
     wanted = planned_slots(args.days)
@@ -168,9 +183,14 @@ def main():
             continue
         iso = ts_utc.strftime("%Y-%m-%dT%H:%M:%SZ")
         is_live = slot.hour == 20 and slot.minute == 30
-        payload = ({"filename": None, "datetime": iso, "mode": "live", "streamKey": "live"}
-                   if is_live else
-                   {"filename": video, "datetime": iso, "mode": "video"})
+        if is_live:
+            payload = {"filename": None, "datetime": iso, "mode": "live", "streamKey": "live"}
+        else:
+            if not queue:
+                queue = list(pool)
+                random.shuffle(queue)
+            video = queue.pop() if queue else None
+            payload = {"filename": video, "datetime": iso, "mode": "video"}
         if args.dry_run:
             print(f"[dry] POST {iso} {slot:%a %d.%m. %H:%M} Berlin "
                   f"{'live' if is_live else 'video ' + str(video)}")
