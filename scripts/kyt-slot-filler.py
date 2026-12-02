@@ -6,7 +6,7 @@ Mediathek und raeumt abgefeuerte Eintraege auf.
 Slot-Regeln (Europe/Amsterdam):
   Slot 1: 06:30 Mo-Fr, 07:00 Sa-So  -> Video (neueste Datei der Mediathek)
   Slot 2: 10:00 taeglich            -> Video (neueste Datei der Mediathek)
-  Slot 3: So 20:30                  -> NICHT automatisch (Live-Session von Hand)
+  Slot 3: So 20:30                  -> mit --include-live, Horizont --live-days (Default 28)
 
 Quelle der Wahrheit: Studio-API auf enkra (100.117.19.15:3500), Bearer-Token
 aus dem kyt-seo-Container auf diesem Pi.
@@ -108,6 +108,8 @@ def main():
     ap.add_argument("--days", type=int, default=DEFAULT_DAYS)
     ap.add_argument("--include-live", action="store_true",
                     help="auch Slot 3 (So 20:30) als Live-Session planen")
+    ap.add_argument("--live-days", type=int, default=28,
+                    help="Horizont fuer Slot 3 (So 20:30); laenger als die Video-Slots")
     args = ap.parse_args()
 
     status = api("/api/stream/status")
@@ -151,7 +153,7 @@ def main():
     # 3) Fehlende Slots der naechsten N Tage anlegen.
     wanted = planned_slots(args.days)
     if args.include_live:
-        wanted += live_slots(args.days)
+        wanted += live_slots(args.live_days)
 
     for slot in wanted:
         ts_utc = slot.astimezone(datetime.timezone.utc)
