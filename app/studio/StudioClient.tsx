@@ -74,7 +74,7 @@ type FlaskStatus = {
   diskUsedPct: number
   lastInfo: { filename?: string }
 }
-type SlotDef = { date: string; label: string; slot: 1 | 2 | 3 }
+type SlotDef = { date: string; label: string; slot: 1 | 2 }
 
 function fmt(bytes: number) {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
@@ -92,9 +92,7 @@ function localDateStr(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
 }
 
-function defaultSlotTime(date: string, slot: 1 | 2 | 3): string {
-  // Slot 3: Sonntags-Programmslot 20:30 (Europe/Berlin) - feste Zeit.
-  if (slot === 3) return '20:30'
+function defaultSlotTime(date: string, slot: 1 | 2): string {
   const dow = new Date(date + 'T12:00:00').getDay()
   const isWeekend = dow === 0 || dow === 6
   const baseSlot1 = isWeekend ? '07:00' : '06:30'
@@ -150,109 +148,29 @@ function berlinToUTC(dateStr: string, hour: number, minute: number): Date {
   return new Date(Date.UTC(y, m - 1, d, hour - (dst ? 2 : 1), minute, 0))
 }
 
-function baseSlotTime(date: string, slot: 1 | 2 | 3): string {
-  if (slot === 3) return '20:30'
-  const dow = new Date(date + 'T12:00:00').getDay()
-  return slot === 1 ? (dow === 0 || dow === 6 ? '07:00' : '06:30') : '10:00'
-}
-
 function buildSlots(): SlotDef[] {
   const slots: SlotDef[] = []
-  for (const day of buildDays(14)) {
-    slots.push({ date: day.date, label: day.label, slot: 1 })
-    slots.push({ date: day.date, label: day.label, slot: 2 })
-    // Sonntag: dritter Programmslot 20:30 (nur Sonntage).
-    if (day.dow === 0) slots.push({ date: day.date, label: day.label, slot: 3 })
+  const now = new Date()
+  const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa']
+  const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez']
+  for (let i = 0; i < 14; i++) {
+    const d = new Date(now); d.setDate(now.getDate() + i); d.setHours(0, 0, 0, 0)
+    const dateStr = localDateStr(d)
+    const dow = d.getDay()
+    const label = `${DAYS[dow]} ${d.getDate()} ${MONTHS[d.getMonth()]}`
+    slots.push({ date: dateStr, label, slot: 1 })
+    slots.push({ date: dateStr, label, slot: 2 })
   }
   return slots
 }
 
-// Die Kalendertage der Studio-Ansicht (heute + 13 Tage).
-function buildDays(count: number): { date: string; label: string; dow: number }[] {
-  const now = new Date()
-  const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa']
-  const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez']
-  const days: { date: string; label: string; dow: number }[] = []
-  for (let i = 0; i < count; i++) {
-    const d = new Date(now); d.setDate(now.getDate() + i); d.setHours(0, 0, 0, 0)
-    days.push({ date: localDateStr(d), label: `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`, dow: d.getDay() })
-  }
-  return days
-}
-
-// Ist an diesem Tag abends schon etwas geplant? Dann wird der
-// Sonntags-Live-Slot nicht automatisch angelegt.
-function hasEveningJob(date: string, jobs: ScheduledJob[]): boolean {
-  const dayStart = berlinToUTC(date, 0, 0).getTime()
-  const dayEnd = berlinToUTC(date, 23, 59).getTime()
-  const eveningStart = berlinToUTC(date, 18, 0).getTime()
-  return jobs.some(j => {
-    const t = new Date(j.datetime).getTime()
-    return t >= dayStart && t <= dayEnd && t >= eveningStart
-  })
-}
-
-// Merkt sich je Sonntag, was mit dem Live-Standard passiert ist:
-// 'live' = selbst angelegt, 'set' = vom User belegt, 'off' = vom User geloescht.
-const SUNDAY_LIVE_KEY = 'kyt-sunday-live-slots-v1'
-type SundayLiveState = Record<string, 'live' | 'set' | 'off'>
-
-function loadSundayLiveState(): SundayLiveState {
-  try { return JSON.parse(localStorage.getItem(SUNDAY_LIVE_KEY) ?? '{}') } catch { return {} }
-}
-
-function saveSundayLiveState(state: SundayLiveState) {
-  try { localStorage.setItem(SUNDAY_LIVE_KEY, JSON.stringify(state)) } catch {}
-}
-
-function markSundayLive(date: string, value: 'live' | 'set' | 'off') {
-  const state = loadSundayLiveState()
-  if (state[date] === value) return
-  state[date] = value
-  saveSundayLiveState(state)
-}
-
-// Das Datum (Europe/Berlin) eines Zeitstempels als 'YYYY-MM-DD'.
-function berlinDayKey(ms: number): string {
-  return new Date(ms).toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
-}
-
-// Wie weit ein Job von der Slot-Zeit abweichen darf, damit er dem Slot 3
-// (Sonntag 20:30) zugeordnet wird.
-const SLOT3_TOLERANCE_MS = 45 * 60 * 1000
-
-function dayJobsFor(slot: SlotDef, jobs: ScheduledJob[]): ScheduledJob[] {
+function matchJob(slot: SlotDef, jobs: ScheduledJob[]): ScheduledJob | undefined {
   const dayStart = berlinToUTC(slot.date, 0, 0).getTime()
   const dayEnd = berlinToUTC(slot.date, 23, 59).getTime()
-  return jobs
+  const dayJobs = jobs
     .filter(j => { const t = new Date(j.datetime).getTime(); return t >= dayStart && t <= dayEnd })
     .sort((a, b) => new Date(a.datetime).getTime() - new Date(b.datetime).getTime())
-}
-
-function matchJob(slot: SlotDef, jobs: ScheduledJob[], time: string): ScheduledJob | undefined {
-  const dayJobs = dayJobsFor(slot, jobs)
-  if (slot.slot === 3) {
-    // Slot 3 (Sonntag 20:30): der Job, der am naechsten an der Slot-Zeit
-    // liegt - der Live-Job um 20:30 darf nicht in Spalte 1/2 landen, nur
-    // weil dort kein Video geplant ist.
-    const [hh, mm] = time.split(':').map(Number)
-    const slotMs = berlinToUTC(slot.date, hh, mm).getTime()
-    return dayJobs
-      .filter(j => Math.abs(new Date(j.datetime).getTime() - slotMs) <= SLOT3_TOLERANCE_MS)
-      .sort((a, b) =>
-        Math.abs(new Date(a.datetime).getTime() - slotMs) - Math.abs(new Date(b.datetime).getTime() - slotMs),
-      )[0]
-  }
-  // Match by proximity (90-min window) so slot 1 is not falsely occupied
-  // when only slot 2 has a job.
-  const [hh2, mm2] = time.split(':').map(Number)
-  const slotMs2 = berlinToUTC(slot.date, hh2, mm2).getTime()
-  const SLOT_TOL_MS = 90 * 60 * 1000
-  return dayJobs
-    .filter(j => Math.abs(new Date(j.datetime).getTime() - slotMs2) <= SLOT_TOL_MS)
-    .sort((a, b) =>
-      Math.abs(new Date(a.datetime).getTime() - slotMs2) - Math.abs(new Date(b.datetime).getTime() - slotMs2),
-    )[0]
+  return dayJobs[slot.slot - 1]
 }
 
 function ThumbnailImg({ name, size = 48 }: { name: string; size?: number }) {
@@ -280,6 +198,43 @@ function fmtEta(s: number | null): string {
   const m = Math.floor(s / 60); const r = Math.round(s % 60)
   if (m < 60) return `${m}m ${r}s`
   const h = Math.floor(m / 60); return `${h}h ${m % 60}m`
+}
+
+function AnimatedThumb({ api, name, duration }: { api: string; name: string; duration?: number }) {
+  const count = 10
+  const frames = React.useMemo(() => {
+    const d = duration && duration > 0 ? duration : 30
+    return Array.from({ length: count }, (_, i) => {
+      const t = Math.round((d / (count + 1)) * (i + 1))
+      return `${api}/files/${encodeURIComponent(name)}/thumbnail?t=${t}`
+    })
+  }, [api, name, duration])
+  const [idx, setIdx] = React.useState(0)
+  const [prev, setPrev] = React.useState(0)
+  const [fading, setFading] = React.useState(false)
+  const [hovered, setHovered] = React.useState(false)
+  React.useEffect(() => {
+    if (!hovered) { setIdx(0); setPrev(0); setFading(false); return }
+    const iv = setInterval(() => {
+      setIdx(i => {
+        const next = (i + 1) % frames.length
+        setPrev(i)
+        setFading(true)
+        setTimeout(() => setFading(false), 500)
+        return next
+      })
+    }, 900)
+    return () => clearInterval(iv)
+  }, [hovered, frames.length])
+  const imgStyle: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }
+  return (
+    <div style={{ position: 'absolute', inset: 0 }}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={() => setHovered(false)}>
+      <img src={frames[prev]} alt="" style={imgStyle} onError={e => { (e.target as HTMLImageElement).style.display = 'none' }} />
+      <img src={frames[idx]} alt="" style={{ ...imgStyle, opacity: fading ? 0 : 1, transition: 'opacity 0.5s ease' }} onError={e => { (e.target as HTMLImageElement).style.display = 'none' }} />
+    </div>
+  )
 }
 
 function UploadBanner({ uploads }: { uploads: UploadSession[] }) {
@@ -390,7 +345,6 @@ export default function StudioClient() {
     return m
   }, [files])
   const [status, setStatus] = useState<StreamStatus>({ running: false, scheduled: [] })
-  const [statusLoaded, setStatusLoaded] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadPct, setUploadPct] = useState(0)
   const [msg, setMsg] = useState('')
@@ -402,13 +356,6 @@ export default function StudioClient() {
   const [slotTimes, setSlotTimes] = useState<Record<string, string>>({})
   const [seekDraft, setSeekDraft] = useState<number | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
-  // Beim Loeschen eines kommenden Slots erst nachfragen: loeschen oder live?
-  const [slotDeleteAsk, setSlotDeleteAsk] = useState<{
-    jobId: string
-    datetime: string
-    when: string
-    isLive: boolean
-  } | null>(null)
   const [videoKey, setVideoKey] = useState(0)
   const [liveKey, setLiveKey] = useState(() => Date.now())
   const [statusError, setStatusError] = useState(false)
@@ -426,9 +373,6 @@ export default function StudioClient() {
   const [history, setHistory] = useState<HistoryEntry[]>([])
   const [streamStats, setStreamStats] = useState<StreamStat[]>([])
   const [liveViewers, setLiveViewers] = useState(0)
-  const [autoFillN, setAutoFillN] = useState(3)
-  const [autoFillDays, setAutoFillDays] = useState(7)
-  const [autoFilling, setAutoFilling] = useState(false)
   const ownSessionIdRef = useRef<string>('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const slots = buildSlots()
@@ -606,46 +550,9 @@ export default function StudioClient() {
   const loadStatus = useCallback(async () => {
     try {
       const r = await fetch(`${API}/stream/status`)
-      if (r.ok) { setStatus(await r.json()); setStatusError(false); setStatusLoaded(true) } else setStatusError(true)
+      if (r.ok) { setStatus(await r.json()); setStatusError(false) } else setStatusError(true)
     } catch { setStatusError(true) }
   }, [])
-
-  // Sonntags-Slot 3 (20:30) ist standardmaessig "live". Beim Oeffnen des
-  // Studios wird der Live-Slot automatisch angelegt, wenn dort abends noch
-    // nichts geplant ist - ein Video aus der Mediathek ersetzt ihn jederzeit.
-  const sundayEnsuringRef = useRef(false)
-
-  const postLiveJob = useCallback(async (utcDate: Date): Promise<boolean> => {
-    try {
-      const r = await fetch(`${API}/stream/schedule`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mode: 'live', streamKey: 'live', datetime: utcDate.toISOString() }),
-      })
-      return r.ok
-    } catch { return false }
-  }, [])
-
-  const ensureSundayLiveSlots = useCallback(async () => {
-    if (!statusLoaded) return
-    if (sundayEnsuringRef.current) return
-    sundayEnsuringRef.current = true
-    try {
-      const state = loadSundayLiveState()
-      let changed = false
-      for (const day of buildDays(14).filter(d => d.dow === 0)) {
-        if (state[day.date]) continue
-        const t = defaultSlotTime(day.date, 3)
-        const [hh, mm] = t.split(':').map(Number)
-        const utcDate = berlinToUTC(day.date, hh, mm)
-        if (utcDate.getTime() < Date.now()) continue
-        if (hasEveningJob(day.date, status.scheduled)) { state[day.date] = 'set'; changed = true; continue }
-        if (await postLiveJob(utcDate)) { state[day.date] = 'live'; changed = true }
-      }
-      if (changed) { saveSundayLiveState(state); loadStatus() }
-    } finally { sundayEnsuringRef.current = false }
-  }, [statusLoaded, status.scheduled, postLiveJob, loadStatus])
-
-  useEffect(() => { ensureSundayLiveSlots() }, [ensureSundayLiveSlots])
 
   const loadDiag = useCallback(async () => {
     const [logR, srsR] = await Promise.allSettled([
@@ -888,10 +795,7 @@ export default function StudioClient() {
       body: JSON.stringify({ filename, streamKey: 'live', datetime: utcDate.toISOString() }),
     })
     const d = await r.json().catch(() => ({}))
-    if (r.ok) {
-      addHistory({ datetime: utcDate.toISOString(), filename, mode: 'video' })
-      if (slot.slot === 3) markSundayLive(slot.date, 'set')
-    }
+    if (r.ok) addHistory({ datetime: utcDate.toISOString(), filename, mode: 'video' })
     flash(r.ok ? `Eingeplant: ${filename} um ${t}` : (d.error || `Fehler ${r.status}`), r.ok ? false : true)
     setAssigning(null); loadStatus()
   }
@@ -900,115 +804,24 @@ export default function StudioClient() {
     const t = getSlotTime(slot)
     const [hh, mm] = t.split(':').map(Number)
     const utcDate = berlinToUTC(slot.date, hh, mm)
-    if (utcDate.getTime() < Date.now()) { flash('Slot liegt in der Vergangenheit — bitte andere Zeit wählen'); return }
     const r = await fetch(`${API}/stream/schedule`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ mode: 'live', streamKey: 'live', datetime: utcDate.toISOString() }),
     })
     const d = await r.json().catch(() => ({}))
-    if (r.ok) {
-      addHistory({ datetime: utcDate.toISOString(), mode: 'live' })
-      if (slot.slot === 3) markSundayLive(slot.date, 'live')
-    }
+    if (r.ok) addHistory({ datetime: utcDate.toISOString(), mode: 'live' })
     flash(r.ok ? `🔴 Live-Slot gesetzt: ${t} (manuell via OBS starten)` : (d.error || `Fehler ${r.status}`), r.ok ? false : true)
     setAssigning(null); loadStatus()
   }
 
-  // Loescht einen geplanten Slot beim Studio-API.
-  async function deleteSlotJob(jobId: string, datetime: string) {
+  async function cancelSlot(jobId: string, datetime: string) {
     await fetch(`${API}/stream/schedule/${jobId}`, { method: 'DELETE' })
     removeHistory(datetime)
-    // Sonntags-Live-Slot selbst geloescht -> nicht automatisch wieder anlegen.
-    const ms = new Date(datetime).getTime()
-    if (Number.isFinite(ms)) {
-      const dayKey = berlinDayKey(ms)
-      const isSunday = new Date(dayKey + 'T12:00:00').getDay() === 0
-      if (isSunday && ms >= berlinToUTC(dayKey, 18, 0).getTime()) markSundayLive(dayKey, 'off')
-    }
-    loadStatus()
-  }
-
-  // Klick auf "Loeschen": bei kommenden Slots erst nachfragen, weil sich
-  // "Slot loeschen" und "Slot live schalten" beim Bediener leicht verwechseln.
-  function askDeleteSlot(job: ScheduledJob) {
-    const ms = new Date(job.datetime).getTime()
-    // Slot laeuft schon oder liegt in der Vergangenheit -> direkt loeschen,
-    // live schalten ist dann nicht mehr moeglich.
-    if (!Number.isFinite(ms) || ms <= Date.now()) {
-      deleteSlotJob(job.id, job.datetime)
-      return
-    }
-    setSlotDeleteAsk({
-      jobId: job.id,
-      datetime: job.datetime,
-      when: new Date(job.datetime).toLocaleString('de-DE', {
-        timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit',
-        hour: '2-digit', minute: '2-digit',
-      }),
-      isLive: job.mode === 'live',
-    })
-  }
-
-  // Aus einem Video-Slot einen Live-Slot machen. Wichtig: erst den alten Job
-  // loeschen - die Studio-API legt pro POST einen neuen Job an, sonst laeuft
-  // der Video-Timer des alten Slots parallel und das Video startet statt OBS.
-  async function switchSlotToLive(jobId: string, datetime: string) {
-    await fetch(`${API}/stream/schedule/${jobId}`, { method: 'DELETE' })
-    const r = await fetch(`${API}/stream/schedule`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ mode: 'live', streamKey: 'live', datetime }),
-    })
-    const d = await r.json().catch(() => ({}))
-    if (r.ok) {
-      addHistory({ datetime, mode: 'live' })
-      const ms = new Date(datetime).getTime()
-      if (Number.isFinite(ms)) {
-        const dayKey = berlinDayKey(ms)
-        const isSunday = new Date(dayKey + 'T12:00:00').getDay() === 0
-        if (isSunday && ms >= berlinToUTC(dayKey, 18, 0).getTime()) markSundayLive(dayKey, 'live')
-      }
-      flash('🔴 Live-Slot gesetzt - jetzt manuell via OBS starten')
-    } else {
-      flash(d.error || `Fehler ${r.status}`, true)
-    }
     loadStatus()
   }
 
   const [deletingName, setDeletingName] = useState<string | null>(null)
 
-  async function autoFillSlots() {
-    if (files.length === 0) { flash('Keine Videos vorhanden'); return }
-    setAutoFilling(true)
-    const recentFiles = [...files].sort((a, b) => b.mtime - a.mtime).slice(0, autoFillN)
-    const now = new Date()
-    const todayBerlin = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
-    const cutoff = new Date(now); cutoff.setDate(cutoff.getDate() + autoFillDays)
-    const emptyFuture = slots.filter(s => {
-      if (s.date === todayBerlin) return false
-      if (s.slot === 3) return false
-      if (berlinToUTC(s.date, 0, 0) >= cutoff) return false
-      if (berlinToUTC(s.date, 23, 59) < now) return false
-      return !matchJob(s, status.scheduled, baseSlotTime(s.date, s.slot))
-    })
-    if (emptyFuture.length === 0) { flash('Keine leeren Slots im gewählten Zeitraum'); setAutoFilling(false); return }
-    let filled = 0
-    for (const slot of emptyFuture) {
-      const t = getSlotTime(slot)
-      const [h, m] = t.split(':').map(Number)
-      const when = berlinToUTC(slot.date, h, m)
-      if (when <= now) continue
-      const file = recentFiles[Math.floor(Math.random() * recentFiles.length)]
-      const res = await apiCall('/stream/schedule', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ filename: file.name, datetime: when.toISOString(), mode: 'video', streamKey: 'live' }),
-      })
-      if (res.ok) filled++
-    }
-    await loadStatus()
-    flash(`${filled} Slot(s) automatisch gefüllt`)
-    setAutoFilling(false)
-  }
   async function deleteFile(name: string) {
     if (preview === name) setPreview(null)
     setDeletingName(name)
@@ -1140,36 +953,6 @@ export default function StudioClient() {
         </div>
       )}
 
-      {/* Slot loeschen? Frage: wirklich loeschen oder live schalten? */}
-      {slotDeleteAsk && (
-        <div style={{ position: 'fixed', inset: 0, background: 'rgba(44,36,22,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
-          <div style={{ ...card, maxWidth: 420, width: 'calc(100% - 32px)', boxShadow: '0 12px 32px rgba(44,36,22,.15)' }}>
-            <span style={label}>Slot {slotDeleteAsk.when}</span>
-            <p style={{ color: C.text, fontSize: 13, marginBottom: 6, fontWeight: 600 }}>Wirklich löschen — oder soll der Slot live gehen?</p>
-            <p style={{ color: C.muted, fontSize: 12, marginBottom: 20 }}>
-              {slotDeleteAsk.isLive
-                ? 'Der Slot ist bereits als Live eingetragen (🔴). Beobachte ihn beim Starten und entscheide dann.'
-                : 'Wenn du heute selbst streamen willst, wähle „Live schalten“ — der Slot startet dann als Live-Stream über OBS statt mit einem Video.'}
-            </p>
-            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-              <button style={btnPrimary(true)} onClick={async () => {
-                const ask = slotDeleteAsk
-                setSlotDeleteAsk(null)
-                await deleteSlotJob(ask.jobId, ask.datetime)
-              }}>Ja, löschen</button>
-              {!slotDeleteAsk.isLive && (
-                <button style={{ ...btnSmall('danger'), fontWeight: 700 }} onClick={async () => {
-                  const ask = slotDeleteAsk
-                  setSlotDeleteAsk(null)
-                  await switchSlotToLive(ask.jobId, ask.datetime)
-                }}>🔴 Live schalten</button>
-              )}
-              <button style={btnSmall('ghost')} onClick={() => setSlotDeleteAsk(null)}>Abbrechen</button>
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Assign modal */}
       {assigning && (
         <div style={{ position: 'fixed', inset: 0, background: 'rgba(44,36,22,.4)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 100 }}>
@@ -1182,7 +965,7 @@ export default function StudioClient() {
               onMouseLeave={e => (e.currentTarget.style.background = C.redLight)}>
               <span style={{ fontSize: 16, lineHeight: 1 }}>🔴</span>
               <span style={{ flex: 1, fontWeight: 700, fontSize: 13, color: C.red }}>I stream live</span>
-              <span style={{ fontSize: 10, color: C.muted }}>{assigning.slot === 3 ? 'Standard für diesen Slot' : 'kein Auto-Start'}</span>
+              <span style={{ fontSize: 10, color: C.muted }}>kein Auto-Start</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
               <div style={{ flex: 1, height: 1, background: C.border }} />
@@ -1327,16 +1110,8 @@ export default function StudioClient() {
               {files.map((f, idx) => (
                 <div key={f.name} style={{ borderRadius: 6, border: `1px solid ${C.border}`, overflow: 'hidden', background: C.bg }}>
                   <div style={{ position: 'relative', width: '100%', paddingBottom: '40%', background: '#1a1509', overflow: 'hidden' }}>
-                    <img src={`${API}/files/${encodeURIComponent(f.name)}/thumbnail`}
-                      alt="" loading="lazy"
-                      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
-                      onError={e => { (e.target as HTMLImageElement).style.display = 'none' }} />
-                    <button onClick={() => openPreview(f.name)}
-                      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', background: preview === f.name ? 'rgba(211,188,118,.25)' : 'rgba(44,36,22,.25)', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <div style={{ width: 36, height: 36, borderRadius: '50%', background: 'rgba(253,251,248,.85)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <svg width="14" height="14" viewBox="0 0 24 24" fill={C.text}><polygon points="5,3 19,12 5,21" /></svg>
-                      </div>
-                    </button>
+                    <AnimatedThumb api={API} name={f.name} duration={f.duration} />
+                    <div style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', background: 'rgba(44,36,22,.25)' }} />
                     <span style={{ position: 'absolute', top: 6, left: 8, background: 'rgba(44,36,22,.75)', color: '#FAF7F2', fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 3 }}>#{stableNumber.get(f.name) ?? (idx + 1)}</span>
                   </div>
                   <div style={{ padding: '7px 10px', display: 'flex', alignItems: 'center', gap: 6 }}>
@@ -1457,27 +1232,6 @@ export default function StudioClient() {
                 </button>
               )}
             </div>
-            {/* Auto-fill toolbar */}
-            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap' as const, gap: 8, marginBottom: 14, padding: '8px 10px', background: C.bg, border: `1px solid ${C.border}`, borderRadius: 6 }}>
-              <span style={{ fontSize: 11, fontWeight: 600, color: C.muted, whiteSpace: 'nowrap' as const }}>Zufällig füllen:</span>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: C.muted }}>
-                Letzte Videos
-                <input type="number" value={autoFillN} min={1} max={files.length || 1}
-                  onChange={e => setAutoFillN(Math.max(1, parseInt(e.target.value) || 1))}
-                  style={{ ...inputStyle, width: 50, textAlign: 'center' as const, padding: '3px 6px', minHeight: 28 }} />
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: C.muted }}>
-                Tage voraus
-                <input type="number" value={autoFillDays} min={1} max={14}
-                  onChange={e => setAutoFillDays(Math.max(1, Math.min(14, parseInt(e.target.value) || 7)))}
-                  style={{ ...inputStyle, width: 50, textAlign: 'center' as const, padding: '3px 6px', minHeight: 28 }} />
-              </label>
-              <button onClick={autoFillSlots} disabled={autoFilling || files.length === 0}
-                style={{ ...btnSmall('gold'), marginLeft: 2, opacity: (autoFilling || files.length === 0) ? 0.5 : 1, cursor: (autoFilling || files.length === 0) ? 'not-allowed' : 'pointer' }}>
-                {autoFilling ? '…' : 'Leere Slots füllen'}
-              </button>
-            </div>
-
             <div style={{ overflowX: 'auto' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
                 <thead>
@@ -1485,43 +1239,23 @@ export default function StudioClient() {
                     <th style={{ textAlign: 'left', padding: '6px 12px', color: C.faint, fontWeight: 600, fontSize: 10, letterSpacing: 0.8, textTransform: 'uppercase' as const, width: 110 }}>Datum</th>
                     <th style={{ textAlign: 'left', padding: '6px 12px', color: C.faint, fontWeight: 600, fontSize: 10, letterSpacing: 0.8, textTransform: 'uppercase' as const }}>Slot 1</th>
                     <th style={{ textAlign: 'left', padding: '6px 12px', color: C.faint, fontWeight: 600, fontSize: 10, letterSpacing: 0.8, textTransform: 'uppercase' as const }}>Slot 2</th>
-                    <th style={{ textAlign: 'left', padding: '6px 12px', color: C.faint, fontWeight: 600, fontSize: 10, letterSpacing: 0.8, textTransform: 'uppercase' as const }}>Slot 3 (So 20:30)</th>
                   </tr>
                 </thead>
                 <tbody>
                   {Object.entries(groupedSlots).map(([date, daySlots], rowIdx) => {
                     const slot1 = daySlots.find(s => s.slot === 1)!
                     const slot2 = daySlots.find(s => s.slot === 2)!
-                    const slot3 = daySlots.find(s => s.slot === 3)
-                    // Der Job im Sonntags-Slot 3 gehoert in Spalte 3 und nicht
-                    // in die Spalten 1+2 (Index-Matching der uebrigen Slots).
-                    const slot3Job = slot3 ? matchJob(slot3, status.scheduled, baseSlotTime(slot3.date, 3)) : undefined
-                    const jobs12 = slot3Job ? status.scheduled.filter(j => j.id !== slot3Job.id) : status.scheduled
                     return (
                       <tr key={date} style={{ borderBottom: `1px solid ${C.border}`, background: rowIdx % 2 === 0 ? 'transparent' : 'rgba(221,213,200,.15)' }}>
                         <td style={{ padding: '10px 12px', color: C.muted, whiteSpace: 'nowrap', fontSize: 12, fontWeight: 500 }}>{slot1.label}</td>
-                        {[slot1, slot2, slot3].map((slot, slotIdx) => {
-                          if (!slot) return null
+                        {[slot1, slot2].map(slot => {
                           const t = getSlotTime(slot)
-                          const baseT = baseSlotTime(slot.date, slot.slot)
-                          const todayBerlinDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
-                          const isToday = slot.date === todayBerlinDate
-                          // Today: positional (ad-hoc jobs can be at any time).
-                          // Future: proximity to base slot time (prevents cross-slot assignment).
-                          const job = slot.slot === 3 ? slot3Job : (
-                            isToday
-                              ? dayJobsFor(slot, jobs12)[slot.slot - 1]
-                              : matchJob(slot, jobs12, baseT)
-                          )
-                          // isPast uses the today-adjusted time so today's empty slots still
-                          // show the input field (allowing ad-hoc scheduling).
+                          const job = matchJob(slot, status.scheduled)
                           const [hh, mm] = t.split(':').map(Number)
                           const slotDt = berlinToUTC(slot.date, hh, mm)
                           const isPast = slotDt.getTime() < Date.now()
                           return (
-                            // Ohne Sonntags-Slot 3 spaltet Slot 2 die Spalte mit,
-                            // damit die Zeile wie vorher aussieht.
-                            <td key={slot.slot} colSpan={slotIdx === 1 && !slot3 ? 2 : 1} style={{ padding: '8px 12px' }}>
+                            <td key={slot.slot} style={{ padding: '8px 12px' }}>
                               {job ? (
                                 job.mode === 'live' ? (
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 10px', background: C.redLight, border: `1px solid ${C.red}`, borderRadius: 5 }}>
@@ -1530,7 +1264,7 @@ export default function StudioClient() {
                                       <div style={{ fontSize: 11, fontWeight: 700, color: C.red }}>{formatJobTime(job.datetime)}</div>
                                       <div style={{ fontSize: 11, color: C.red, fontWeight: 600 }}>Live — manuell via OBS starten</div>
                                     </div>
-                                    <button onClick={() => askDeleteSlot(job)} style={btnSmall('danger')} title="Loeschen oder live schalten">×</button>
+                                    <button onClick={() => cancelSlot(job.id, job.datetime)} style={btnSmall('danger')}>×</button>
                                   </div>
                                 ) : (
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1546,25 +1280,17 @@ export default function StudioClient() {
                                       <div style={{ fontSize: 11, fontWeight: 700, color: C.green }}>{formatJobTime(job.datetime)}</div>
                                       <div style={{ fontSize: 11, color: C.muted, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 160 }}>{job.filename}</div>
                                     </div>
-                                    <button onClick={() => askDeleteSlot(job)} style={btnSmall('danger')} title="Loeschen oder live schalten">×</button>
+                                    <button onClick={() => cancelSlot(job.id, job.datetime)} style={btnSmall('danger')}>×</button>
                                   </div>
                                 )
                               ) : isPast ? (
                                 <span style={{ color: C.faint, fontSize: 11 }}>—</span>
                               ) : (
-                                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                   <input type="time" value={t}
                                     onChange={e => setSlotTimes(prev => ({ ...prev, [slotKey(slot)]: e.target.value }))}
                                     style={inputStyle} />
-                                  {slot.slot === 3 ? (
-                                    <>
-                                      <button onClick={() => assignLiveSlot(slot)} style={{ ...btnSmall('danger'), fontWeight: 700 }}
-                                        title="Live-Slot (Standard) — Video aus der Mediathek wählbar">🔴 Live</button>
-                                      <button onClick={() => setAssigning(slot)} style={btnSmall('gold')}>+ Video</button>
-                                    </>
-                                  ) : (
-                                    <button onClick={() => setAssigning(slot)} style={btnSmall('gold')}>+ Zuweisen</button>
-                                  )}
+                                  <button onClick={() => setAssigning(slot)} style={btnSmall('gold')}>+ Zuweisen</button>
                                 </div>
                               )}
                             </td>
@@ -1715,7 +1441,6 @@ export default function StudioClient() {
                     const isLive = j.mode === 'live'
                     const localTime = new Date(j.datetime).toLocaleString('de-DE', { timeZone: 'Europe/Berlin', weekday: 'short', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
                     const minutesLeft = Math.round((new Date(j.datetime).getTime() - Date.now()) / 60000)
-                    const isRunningThisSlot = status.running && minutesLeft <= 0 && minutesLeft > -5 && status.info?.filename === j.filename
                     const fileIdx = files.findIndex(f => f.name === j.filename)
                     return (
                       <div key={j.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 0', borderBottom: i < arr.length - 1 ? `1px solid ${C.border}` : 'none' }}>
@@ -1736,8 +1461,8 @@ export default function StudioClient() {
                           <div style={{ fontSize: 11, color: C.green, fontWeight: 600 }}>{localTime}</div>
                         </div>
                         <div style={{ textAlign: 'right' as const, flexShrink: 0 }}>
-                          <div style={{ fontSize: 11, color: C.faint, marginBottom: 4 }}>{isRunningThisSlot ? '▶ läuft' : minutesLeft > 0 ? `in ${minutesLeft} min` : 'gleich'}</div>
-                          <button onClick={() => askDeleteSlot(j)} style={btnSmall('danger')} title="Loeschen oder live schalten">Löschen</button>
+                          <div style={{ fontSize: 11, color: C.faint, marginBottom: 4 }}>{minutesLeft > 0 ? `in ${minutesLeft} min` : 'gleich'}</div>
+                          <button onClick={() => cancelSlot(j.id, j.datetime)} style={btnSmall('danger')}>Löschen</button>
                         </div>
                       </div>
                     )
@@ -1841,9 +1566,6 @@ export default function StudioClient() {
 
 
 // ── Webinar panel ────────────────────────────────────────────────────────────
-// Faellt der Horizont der Serie auf weniger als diese Tage, fuellt das
-// Studio beim Oeffnen automatisch nach.
-const TOP_UP_AFTER_MS = 3 * 24 * 60 * 60 * 1000
 type WebinarState = {
   id: string
   filename: string
@@ -1883,36 +1605,6 @@ function webinarPhaseOf(w: WebinarState, nowMs: number): { text: string; color: 
   return { text: 'Ohne Zeitlimit', color: C.faint, bg: C.bg }
 }
 
-// One person who booked a webinar slot, with the time she came in.
-type WebinarAttendeeRow = {
-  email: string
-  name: string
-  registeredAt: string
-  joinedAt: string | null
-  lastSeenAt: string | null
-  watchedMinutes: number
-  live: boolean
-}
-
-function fmtClock(iso: string | null): string {
-  if (!iso) return ''
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return ''
-  return date.toLocaleTimeString('de-DE', {
-    timeZone: 'Europe/Berlin',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-// A slot counts as archived once its window is over.
-function isPastSlot(w: WebinarState, nowMs: number): boolean {
-  const raw = w.endsAt || w.startsAt
-  if (!raw) return false
-  const end = Date.parse(raw)
-  return Number.isFinite(end) && end < nowMs
-}
-
 function WebinarPanel({
   API, files, cardStyle, labelStyle, btnPrimary, btnSmall, inputStyle,
   flash, onUpload, uploading,
@@ -1929,9 +1621,6 @@ function WebinarPanel({
   uploading: boolean
 }) {
   const [items, setItems] = useState<WebinarState[]>([])
-  const [registrations, setRegistrations] = useState<Record<string, number>>({})
-  const [attendees, setAttendees] = useState<Record<string, WebinarAttendeeRow[]>>({})
-  const [liveViewers, setLiveViewers] = useState<Record<string, number>>({})
   const [editingId, setEditingId] = useState<string | null>(null)
   const [filename, setFilename] = useState('')
   const [title, setTitle] = useState('')
@@ -1942,40 +1631,6 @@ function WebinarPanel({
   const [loaded, setLoaded] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
-  // ── Serie: ein Video, mehrere Uhrzeiten, jeden Tag ─────────────────────
-  const [mode, setMode] = useState<'single' | 'daily'>('single')
-  const [seriesFilename, setSeriesFilename] = useState('')
-  const [seriesTitle, setSeriesTitle] = useState('')
-  const [seriesTimes, setSeriesTimes] = useState<string[]>(['10:00', '14:00', '18:00'])
-  const [seriesDays, setSeriesDays] = useState(14)
-  const [seriesWindow, setSeriesWindow] = useState(60)
-  const [seriesStatus, setSeriesStatus] = useState<{
-    count: number
-    horizon: string | null
-    configured: boolean
-  }>({ count: 0, horizon: null, configured: false })
-
-  const loadSeries = useCallback(async () => {
-    try {
-      const res = await fetch('/api/webinar/series', { cache: 'no-store' })
-      if (!res.ok) return
-      const data = await res.json()
-      const cfg = data?.config ?? null
-      setSeriesStatus({
-        count: Number(data?.count) || 0,
-        horizon: data?.horizon ?? null,
-        configured: Boolean(cfg),
-      })
-      if (cfg) {
-        setSeriesFilename(cfg.filename ?? '')
-        setSeriesTitle(cfg.title ?? '')
-        setSeriesTimes(Array.isArray(cfg.times) && cfg.times.length ? cfg.times : ['10:00', '14:00', '18:00'])
-        setSeriesDays(Number(cfg.days) || 14)
-        setSeriesWindow(Number(cfg.windowMinutes) || 60)
-      }
-    } catch { /* Serie optional */ }
-  }, [])
-
   const load = useCallback(async () => {
     try {
       const res = await fetch(`${API}/webinar`, { cache: 'no-store' })
@@ -1983,82 +1638,12 @@ function WebinarPanel({
         const data = await res.json()
         const list: WebinarState[] = Array.isArray(data?.webinars) ? data.webinars : []
         setItems(list)
-
-        // Anmeldungen pro Slot (kommt aus dem Redis der Website).
-        const counts: Record<string, number> = {}
-        const rows: Record<string, WebinarAttendeeRow[]> = {}
-        const live: Record<string, number> = {}
-        await Promise.all(
-          list.map(async (w) => {
-            try {
-              const r = await fetch(`/api/webinar/${encodeURIComponent(w.id)}`, { cache: 'no-store' })
-              if (r.ok) {
-                const d = await r.json()
-                counts[w.id] = Number(d?.registrations) || 0
-                rows[w.id] = Array.isArray(d?.attendees) ? (d.attendees as WebinarAttendeeRow[]) : []
-                live[w.id] = Number(d?.liveViewers) || 0
-              }
-            } catch { /* Zaehler optional */ }
-          }),
-        )
-        setRegistrations(counts)
-        setAttendees(rows)
-        setLiveViewers(live)
       }
     } catch { /* Studio nicht erreichbar */ }
     setLoaded(true)
   }, [API])
 
-  const copyText = useCallback(
-    async (text: string, label: string) => {
-      try {
-        await navigator.clipboard.writeText(text)
-        flash(`${label} kopiert`, true)
-      } catch {
-        flash('Kopieren nicht moeglich', true)
-      }
-    },
-    [flash],
-  )
-
-  const copySlotLink = useCallback(
-    (w: WebinarState) => {
-      const origin = window.location.origin
-      const t = w.startsAt ? `&t=${encodeURIComponent(w.startsAt)}` : ''
-      copyText(`${origin}/webinar?slot=${encodeURIComponent(w.id)}${t}`, 'Termin-Link')
-    },
-    [copyText],
-  )
-
-  // Laeuft der Horizont der Serie bald aus, wird automatisch nachgefuellt -
-  // so bleiben die taeglichen Termine ohne Zutun laufend.
-  const autoTopUp = useCallback(async () => {
-    try {
-      const res = await fetch('/api/webinar/series', { cache: 'no-store' })
-      if (!res.ok) return
-      const data = await res.json()
-      if (!data?.config) return
-      const horizonMs = data?.horizon ? Date.parse(data.horizon) : 0
-      if (!Number.isFinite(horizonMs) || horizonMs >= Date.now() + TOP_UP_AFTER_MS) return
-      const topUp = await fetch('/api/webinar/series', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-      })
-      if (!topUp.ok) return
-      const done = await topUp.json().catch(() => ({}))
-      flash(`Termine automatisch aufgefüllt (${Number(done.total) || 0} Termine)`, true)
-      load()
-    } catch { /* Nachschub optional */ }
-  }, [flash, load])
-
-  useEffect(() => { load(); loadSeries() }, [load, loadSeries])
-  // While a webinar runs, the attendee list and the viewer count change.
-  useEffect(() => {
-    const timer = setInterval(() => { load() }, 15_000)
-    return () => clearInterval(timer)
-  }, [load])
-  useEffect(() => { autoTopUp() }, [autoTopUp])
+  useEffect(() => { load() }, [load])
 
   const resetForm = () => {
     setEditingId(null)
@@ -2134,68 +1719,34 @@ function WebinarPanel({
 
   const now = Date.now()
 
-  const seriesAction = async (action: 'generate' | 'fill' | 'delete') => {
-    setBusy(true)
-    try {
-      if (action === 'delete') {
-        const res = await fetch('/api/webinar/series', { method: 'DELETE' })
-        if (!res.ok) { flash('Serie konnte nicht gelöscht werden'); return }
-        const data = await res.json().catch(() => ({}))
-        flash(`Serie gelöscht (${Number(data?.removed) || 0} Termine)`, true)
-        setSeriesStatus({ count: 0, horizon: null, configured: false })
-        load()
-        return
-      }
+  return (
+    <div style={{ ...cardStyle }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
+        <span style={{ ...labelStyle, marginBottom: 0 }}>Webinar ({items.length})</span>
+        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+          <a href="/webinar" target="_blank" rel="noreferrer" style={{ ...btnSmall('ghost'), textDecoration: 'none' }}>
+            Seite öffnen ↗
+          </a>
+          <button style={btnSmall('gold')} onClick={resetForm} disabled={busy}>
+            + Neues Webinar
+          </button>
+          <button style={btnSmall('ghost')} onClick={load} disabled={busy}>Neu laden</button>
+        </div>
+      </div>
 
-      const body = action === 'generate'
-        ? {
-            filename: seriesFilename,
-            title: seriesTitle,
-            times: seriesTimes,
-            days: seriesDays,
-            windowMinutes: seriesWindow,
-          }
-        : {}
-      const res = await fetch('/api/webinar/series', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-      })
-      const data = await res.json().catch(() => ({})) as {
-        ok?: boolean
-        created?: number
-        removed?: number
-        total?: number
-        error?: string
-        errors?: string[]
-      }
-      if (!res.ok) {
-        flash(`Serie fehlgeschlagen: ${data.error ?? res.status}`)
-        return
-      }
-      const created = Number(data.created) || 0
-      const removed = Number(data.removed) || 0
-      const total = Number(data.total) || 0
-      const problems = Array.isArray(data.errors) ? data.errors.length : 0
-      flash(
-        problems > 0
-          ? `Serie erstellt: ${total} Termine, ${problems} Fehler`
-          : `Serie erstellt: ${total} Termine (${created} neu, ${removed} ersetzt)`,
-        true,
-      )
-      await loadSeries()
-      load()
-    } catch {
-      flash('Serie fehlgeschlagen: Netzwerkfehler')
-    } finally {
-      setBusy(false)
-    }
-  }
+      <p style={{ fontSize: 12, color: C.muted, margin: '0 0 16px', lineHeight: 1.7 }}>
+        Das Video läuft auf der öffentlichen Seite <strong>/webinar</strong> nur innerhalb des eingestellten
+        Zeitfensters (vor dem Start und nach dem Ende wird nichts ausgeliefert). Mehrere Webinare sind parallel
+        planbar.
+      </p>
 
-  const renderSlot = (w: WebinarState) => {
-    const ph = webinarPhaseOf(w, now)
-    const isEditing = editingId === w.id
-    return (
+      {/* Scheduled list */}
+      {items.length > 0 && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
+          {items.map(w => {
+            const ph = webinarPhaseOf(w, now)
+            const isEditing = editingId === w.id
+            return (
               <div
                 key={w.id}
                 style={{
@@ -2223,139 +1774,10 @@ function WebinarPanel({
                   {fmtWindow(w.startsAt, w.endsAt)} · {w.filename}
                   {w.duration > 0 ? ` · ${fmtDuration(w.duration)}` : ''}
                 </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 11, color: C.muted }}>
-                    Anmeldungen: <strong style={{ color: C.text }}>{registrations[w.id] ?? 0}</strong>
-                  </span>
-                  {liveViewers[w.id] ? (
-                    <span style={{ fontSize: 11, color: C.green, fontWeight: 700 }}>
-                      · schauen jetzt: {liveViewers[w.id]}
-                    </span>
-                  ) : null}
-                  <button style={btnSmall('ghost')} onClick={() => copySlotLink(w)} disabled={busy}>
-                    Termin-Link kopieren
-                  </button>
-                  <button
-                    style={btnSmall('ghost')}
-                    onClick={() => copyText(`${window.location.origin}/webinar`, 'Anmelde-Link')}
-                    disabled={busy}
-                  >
-                    Anmelde-Link kopieren
-                  </button>
-                </div>
-                {(attendees[w.id]?.length ?? 0) > 0 && (
-                  <div
-                    style={{
-                      marginTop: 8,
-                      paddingTop: 8,
-                      borderTop: `1px solid ${C.border}`,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 3,
-                    }}
-                  >
-                    {attendees[w.id].map(a => (
-                      <div
-                        key={a.email}
-                        style={{
-                          fontSize: 11,
-                          color: a.live ? C.text : C.muted,
-                          display: 'flex',
-                          gap: 6,
-                          flexWrap: 'wrap',
-                          alignItems: 'center',
-                        }}
-                      >
-                        <span style={{ fontWeight: 600 }}>{a.name || a.email}</span>
-                        <span>
-                          {a.joinedAt ? `dabei seit ${fmtClock(a.joinedAt)}` : 'noch nicht dabei'}
-                        </span>
-                        {a.watchedMinutes > 0 ? <span>· {a.watchedMinutes} Min. geschaut</span> : null}
-                        {a.live ? (
-                          <span style={{ color: C.green, fontWeight: 700 }}>· schaut gerade</span>
-                        ) : null}
-                      </div>
-                    ))}
-                  </div>
-                )}
               </div>
-    )
-  }
-
-  const activeSlots = items.filter(w => !isPastSlot(w, now))
-  const archivedSlots = items.filter(w => isPastSlot(w, now))
-
-  return (
-    <div style={{ ...cardStyle }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14, flexWrap: 'wrap' }}>
-        <span style={{ ...labelStyle, marginBottom: 0 }}>Webinar ({activeSlots.length})</span>
-        {archivedSlots.length > 0 ? (
-          <span style={{ fontSize: 11, color: C.faint }}>Archiv: {archivedSlots.length}</span>
-        ) : null}
-        <div style={{ marginLeft: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <a href="/webinar" target="_blank" rel="noreferrer" style={{ ...btnSmall('ghost'), textDecoration: 'none' }}>
-            Anmeldung öffnen ↗
-          </a>
-          <a href="/webinar" target="_blank" rel="noreferrer" style={{ ...btnSmall('ghost'), textDecoration: 'none' }}>
-            Seite öffnen ↗
-          </a>
-          <button style={btnSmall('gold')} onClick={resetForm} disabled={busy}>
-            + Neues Webinar
-          </button>
-          <button style={btnSmall('ghost')} onClick={load} disabled={busy}>Neu laden</button>
+            )
+          })}
         </div>
-      </div>
-
-      <p style={{ fontSize: 12, color: C.muted, margin: '0 0 10px', lineHeight: 1.7 }}>
-        Das Video läuft auf der öffentlichen Seite <strong>/webinar</strong> nur innerhalb des eingestellten
-        Zeitfensters (vor dem Start und nach dem Ende wird nichts ausgeliefert). Jeder Eintrag ist ein
-        Termin-Slot; mehrere Slots mit demselben Video sind parallel planbar.
-      </p>
-      <p style={{ fontSize: 12, color: C.muted, margin: '0 0 16px', lineHeight: 1.7 }}>
-        Das Webinar ist ein bezahltes Produkt: Interessenten melden sich über
-        <strong>/webinar</strong> an (29&nbsp;€) und bekommen per Mail ihren persönlichen
-        Zugangslink, der genau auf diesen Termin zeigt.
-      </p>
-
-      {/* Scheduled list */}
-      {activeSlots.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginBottom: 20 }}>
-          {activeSlots.map(renderSlot)}
-        </div>
-      )}
-
-      {/* Archiv: abgelaufene Termine, eingeklappt */}
-      {archivedSlots.length > 0 && (
-        <details
-          style={{
-            marginBottom: 20,
-            border: `1px solid ${C.border}`,
-            borderRadius: 6,
-            background: C.bg,
-          }}
-        >
-          <summary
-            style={{
-              cursor: 'pointer',
-              padding: 12,
-              fontSize: 13,
-              fontWeight: 600,
-              color: C.muted,
-            }}
-          >
-            Archiv · {archivedSlots.length} alte Termine — aufklappen
-          </summary>
-          <div
-            style={{
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              padding: '0 12px 12px',
-            }}
-          >
-            {archivedSlots.map(renderSlot)}
-          </div>
-        </details>
       )}
       {loaded && items.length === 0 && (
         <div style={{ color: C.faint, fontSize: 13, marginBottom: 16 }}>
@@ -2363,21 +1785,7 @@ function WebinarPanel({
         </div>
       )}
 
-      {/* Modus: einzelner Termin oder tägliche Serie */}
-      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
-        <button style={btnSmall(mode === 'single' ? 'gold' : 'ghost')} onClick={() => setMode('single')} disabled={busy}>
-          Einzeltermin
-        </button>
-        <button
-          style={btnSmall(mode === 'daily' ? 'gold' : 'ghost')}
-          onClick={() => { setMode('daily'); loadSeries() }}
-          disabled={busy}
-        >
-          Tägliche Termine (3× pro Tag)
-        </button>
-      </div>
-
-      {mode === 'single' ? (
+      {/* Form */}
       <div
         style={{
           border: `1px solid ${editingId ? C.goldDark : C.border}`,
@@ -2469,149 +1877,6 @@ function WebinarPanel({
           )}
         </div>
       </div>
-      ) : (
-      /* ── Serie: ein Video, mehrere Uhrzeiten, jeden Tag ───────────────── */
-      <div style={{ border: `1px solid ${C.border}`, borderRadius: 6, padding: 14 }}>
-        <span style={{ ...labelStyle, marginBottom: 12 }}>Tägliche Termine</span>
-
-        <p style={{ fontSize: 12, color: C.muted, margin: '0 0 14px', lineHeight: 1.7 }}>
-          Ein Video, mehrere Uhrzeiten pro Tag. Jeder Termin ist ein eigener Slot mit eigenem
-          Link. Auf der Anmeldeseite (<strong>/webinar</strong>) wird der Checkout gezeigt.
-          Vorhandene Termine mit demselben Video werden dabei ersetzt -
-          auch solche ausserhalb des gewaehlten Zeitraums.
-        </p>
-
-        {seriesStatus.configured ? (
-          <p style={{ fontSize: 12, color: C.muted, margin: '0 0 14px', lineHeight: 1.7 }}>
-            Aktuell geplant: <strong style={{ color: C.text }}>{seriesStatus.count}</strong> Termine
-            {seriesStatus.horizon
-              ? <> · bis {fmtWindow(seriesStatus.horizon, seriesStatus.horizon).split(' → ')[0]}</>
-              : null}
-          </p>
-        ) : null}
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 }}>
-          <div style={{ gridColumn: '1 / -1' }}>
-            <span style={labelStyle}>Video</span>
-            <select
-              value={seriesFilename}
-              onChange={e => setSeriesFilename(e.target.value)}
-              style={{ ...inputStyle, width: '100%' }}
-            >
-              <option value="">— Video aus der Mediathek wählen —</option>
-              {files.map(f => (
-                <option key={f.name} value={f.name}>
-                  {f.name}{f.duration ? ` · ${fmtDuration(f.duration)}` : ''}
-                </option>
-              ))}
-            </select>
-            {files.length === 0 && (
-              <p style={{ fontSize: 11, color: C.faint, margin: '8px 0 0' }}>
-                Noch keine Dateien vorhanden — lade zuerst ein Video hoch.
-              </p>
-            )}
-          </div>
-
-          <div style={{ gridColumn: '1 / -1' }}>
-            <span style={labelStyle}>Uhrzeiten (Europe/Berlin)</span>
-            <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-              {seriesTimes.map((t, idx) => (
-                <div key={idx} style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <input
-                    type="time"
-                    value={t}
-                    onChange={e => {
-                      const next = [...seriesTimes]
-                      next[idx] = e.target.value
-                      setSeriesTimes(next)
-                    }}
-                    style={{ ...inputStyle, width: 132 }}
-                  />
-                  {seriesTimes.length > 1 && (
-                    <button
-                      style={btnSmall('danger')}
-                      onClick={() => setSeriesTimes(seriesTimes.filter((_, i) => i !== idx))}
-                      disabled={busy}
-                      title="Diesen Termin entfernen"
-                    >
-                      ×
-                    </button>
-                  )}
-                </div>
-              ))}
-              {seriesTimes.length < 6 && (
-                <button
-                  style={btnSmall('ghost')}
-                  onClick={() => setSeriesTimes([...seriesTimes, '20:00'])}
-                  disabled={busy}
-                >
-                  + Uhrzeit
-                </button>
-              )}
-            </div>
-          </div>
-
-          <div>
-            <span style={labelStyle}>Tage im Voraus</span>
-            <input
-              type="number"
-              min={1}
-              max={60}
-              value={seriesDays}
-              onChange={e => setSeriesDays(Math.max(1, Math.min(60, Number(e.target.value) || 14)))}
-              style={{ ...inputStyle, width: '100%' }}
-            />
-          </div>
-
-          <div>
-            <span style={labelStyle}>Sichtfenster (Minuten)</span>
-            <input
-              type="number"
-              min={1}
-              max={600}
-              value={seriesWindow}
-              onChange={e => setSeriesWindow(Math.max(1, Math.min(600, Number(e.target.value) || 60)))}
-              style={{ ...inputStyle, width: '100%' }}
-            />
-          </div>
-
-          <div>
-            <span style={labelStyle}>Titel (optional)</span>
-            <input
-              type="text"
-              value={seriesTitle}
-              onChange={e => setSeriesTitle(e.target.value)}
-              placeholder="z. B. Soul Path Webinar"
-              style={{ ...inputStyle, width: '100%' }}
-            />
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: 8, marginTop: 16, flexWrap: 'wrap' }}>
-          <button style={btnPrimary()} onClick={() => seriesAction('generate')} disabled={busy || !seriesFilename}>
-            {busy ? 'Speichert…' : 'Termine erzeugen'}
-          </button>
-          <button
-            style={btnSmall('gold')}
-            onClick={() => seriesAction('fill')}
-            disabled={busy || !seriesStatus.configured}
-            title="Erzeugt die fehlenden Termine bis zum Ende des Zeitraums neu"
-          >
-            Auffüllen
-          </button>
-          <button
-            style={btnSmall('danger')}
-            onClick={() => {
-              if (!confirm('Alle Termine der Serie löschen?')) return
-              seriesAction('delete')
-            }}
-            disabled={busy || !seriesStatus.configured}
-          >
-            Serie löschen
-          </button>
-        </div>
-      </div>
-      )}
     </div>
   )
 }
