@@ -194,12 +194,12 @@ const MONTH_NAMES_DE = [
 ]
 const WEEKDAYS_DE_SHORT = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
 
-// Aktuelles Thema: Miracle Morning
+// Aktuelles Thema (Catherine 2026-12-02): 33-Tage-Kriya vom 29.11.2026 bis 31.12.2026
 const KRIYA_TITLE = 'Miracle Morning'
 const KRIYA_SUBTITLE = 'Tanzen, Yoga, Entspannung, Beten, Mantra und Stille'
-const KRIYA_START_ISO = '2026-10-17'
-const KRIYA_END_ISO = '2026-11-25'
-const KRIYA_TOTAL_DAYS = 40
+const KRIYA_START_ISO = '2026-11-29'
+const KRIYA_END_ISO = '2026-12-31'
+const KRIYA_TOTAL_DAYS = 33
 const KRIYA_START = parseISODate(KRIYA_START_ISO)
 const KRIYA_END = (() => {
   const d = parseISODate(KRIYA_END_ISO)
@@ -821,7 +821,7 @@ export default function ProgrammContent() {
         <div className="kriya-challenge" aria-live="polite">
           <div className="kriya-challenge__head">
             <div>
-              <p className="kriya-challenge__eyebrow">Aktuelles Thema · 40-Tage-Kriya</p>
+              <p className="kriya-challenge__eyebrow">Aktuelles Thema · 33-Tage-Kriya</p>
               <p className="kriya-challenge__title">{KRIYA_TITLE}</p>
               <p className="kriya-challenge__subtitle" style={{
                 fontFamily: "'Cormorant Garamond', serif",
@@ -851,7 +851,7 @@ export default function ProgrammContent() {
               aria-valuenow={kriyaProgressPct}
               aria-valuemin={0}
               aria-valuemax={100}
-              aria-label="Fortschritt der 40-Tage-Kriya"
+              aria-label="Fortschritt der 33-Tage-Kriya"
             >
               <div className="kriya-challenge__progress-fill" style={{ width: `${kriyaProgressPct}%` }} />
             </div>
