@@ -1500,7 +1500,9 @@ export default function StudioClient() {
                           // falscher Zeitplan).
                           const [bhh, bmm] = baseSlotTime(slot.date, slot.slot).split(':').map(Number)
                           const baseDt = berlinToUTC(slot.date, bhh, bmm)
-                          const isPast = baseDt.getTime() < Date.now()
+                          // Heute bleibt planbar (ad-hoc: jetzt+1 Min bzw. jetzt+3 h); fuer
+                          // kommende Tage zaehlt die regulaere Slot-Zeit (06:30/07:00, 10:00, So 20:30).
+                          const isPast = !isToday && baseDt.getTime() < Date.now()
                           return (
                             // Ohne Sonntags-Slot 3 spaltet Slot 2 die Spalte mit,
                             // damit die Zeile wie vorher aussieht.
@@ -1539,6 +1541,12 @@ export default function StudioClient() {
                                   <input type="time" value={t}
                                     onChange={e => setSlotTimes(prev => ({ ...prev, [slotKey(slot)]: e.target.value }))}
                                     style={inputStyle} />
+                                    {isToday && t !== baseSlotTime(slot.date, slot.slot) && (
+                                      <span style={{ fontSize: 10, color: C.faint }}
+                                        title="Vorschlag fuer heute: ad-hoc, damit die Zeit noch in der Zukunft liegt.">
+                                        {slot.slot === 1 ? 'jetzt + 1 Min' : 'jetzt + 3 h'}
+                                      </span>
+                                    )}
                                   {slot.slot === 3 ? (
                                     <>
                                       <button onClick={() => assignLiveSlot(slot)} style={{ ...btnSmall('danger'), fontWeight: 700 }}
