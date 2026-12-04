@@ -1306,7 +1306,7 @@ export default function StudioClient() {
                         <svg width="14" height="14" viewBox="0 0 24 24" fill={C.text}><polygon points="5,3 19,12 5,21" /></svg>
                       </div>
                     </button>
-                    <span style={{ position: 'absolute', top: 6, left: 8, background: 'rgba(44,36,22,.75)', color: '#FAF7F2', fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 3 }}>#{stableNumber.get(f.name) ?? (idx + 1)}</span>
+                    <span title="Nummer und Aufnahmezeit (Europe/Berlin)" style={{ position: 'absolute', top: 6, left: 8, background: 'rgba(44,36,22,.75)', color: '#FAF7F2', fontSize: 10, fontWeight: 700, padding: '2px 6px', borderRadius: 3, whiteSpace: 'nowrap' }}>#{stableNumber.get(f.name) ?? (idx + 1)} · {recTime(f)}</span>
                   </div>
                   <div style={{ padding: '7px 10px', display: 'flex', alignItems: 'center', gap: 6 }}>
                     <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontSize: 12 }}>{f.name}</span>
@@ -1326,7 +1326,6 @@ export default function StudioClient() {
                       }
                       return null
                     })()}
-                    <span style={{ color: C.faint, fontSize: 11, flexShrink: 0 }} title="Aufnahme gestartet (Europe/Berlin)">{recTime(f)}</span>
                     {f.duration ? <span style={{ color: C.faint, fontSize: 11, flexShrink: 0 }}>{fmtDuration(f.duration)}</span> : null}
                     <span style={{ color: C.faint, fontSize: 11, flexShrink: 0 }}>{fmt(f.size)}</span>
                     <button onClick={() => startStream(f.name)} disabled={switching}
