@@ -52,37 +52,6 @@ const NEXT_THEMA_FROM_ISO = '2026-11-29'
 const NEXT_THEMA_TO_ISO = '2026-12-31'
 const THEMA_COUNTDOWN_END_ISO = '2026-12-31'
 
-// Live-Slots (Europe/Amsterdam) fuer den Button "Naechstes Live":
-// 07:00 taeglich, 10:00 taeglich, 20:30 am Sonntag (Programmslot).
-// Catherine 2026-11-25: "Aendere die Zeiten zu 7 Uhr, 10 Uhr und 20:30 Uhr"
-// (gilt nur fuer diesen Button, nicht fuer die Live-Slots im Studio).
-const LIVE_SLOT_TIMES: Array<{ time: string; weekdays: number[] }> = [
-  { time: '07:00', weekdays: [0, 1, 2, 3, 4, 5, 6] },
-  { time: '10:00', weekdays: [0, 1, 2, 3, 4, 5, 6] },
-  { time: '20:30', weekdays: [0] },
-]
-const LIVE_SLOT_LABEL = 'Lives: 7:00 · 10:00 · 20:30 Uhr'
-
-/**
- * Naechster Live-Slot ab 'now': taeglich 07:00 und 10:00, sonntags 20:30.
- */
-function nextLiveSlot(now: Date): { date: Date; time: string } | null {
-  const cursor = new Date(now)
-  cursor.setSeconds(0, 0)
-  for (let dayOffset = 0; dayOffset <= 14; dayOffset++) {
-    const day = new Date(cursor)
-    day.setDate(day.getDate() + dayOffset)
-    day.setHours(0, 0, 0, 0)
-    for (const slot of LIVE_SLOT_TIMES) {
-      if (!slot.weekdays.includes(day.getDay())) continue
-      const [h, m] = slot.time.split(':').map(Number)
-      const dt = new Date(day)
-      dt.setHours(h, m, 0, 0)
-      if (dt.getTime() >= now.getTime()) return { date: dt, time: slot.time }
-    }
-  }
-  return null
-}
 
 /**
  * Baut alle Sonntags-Meditationen fuer ein Zeitfenster (Standard: 12 Monate
@@ -266,8 +235,6 @@ export default function ProgrammContent() {
 
   const nextEvent = upcoming[0] ?? null
 
-  // Naechster Live-Slot (07:00 / 10:00 taeglich, 20:30 sonntags).
-  const nextLive = useMemo(() => nextLiveSlot(new Date()), [])
 
   // Build calendar grid (Mon-start)
   const grid = useMemo(() => {
@@ -315,41 +282,12 @@ export default function ProgrammContent() {
     d.setHours(23, 59, 59, 999)
     return d
   }, [])
-  // Im Themen-Zeitraum (29.11.-31.12.) zaehlt der Countdown zum naechsten
-  // Live-Slot, sonst zum naechsten Programm-Event.
-  const inThemaPhase =
-    today >= parseISODate(NEXT_THEMA_FROM_ISO) && today <= parseISODate(THEMA_COUNTDOWN_END_ISO)
-  const cd = inThemaPhase
-    ? (nextLive ? diffToCountdown(nextLive.date, now) : null)
-    : (nextEvent ? diffToCountdown(nextEvent.dt, now) : null)
+  // Der Countdown zeigt immer das naechste Programm-Event.
+  // (Viktor 2026-12-04: der Live-Slot-Banner "Naechstes Live" mit den
+  // Studio-Slots 7:00 / 10:00 / 20:30 wurde entfernt - das sind interne
+  // Slots, kein oeffentliches Programm.)
+  const cd = nextEvent ? diffToCountdown(nextEvent.dt, now) : null
 
-  // Anzeige-Objekt fuer den Button: im Themen-Zeitraum das naechste Live,
-  // sonst das naechste Programm-Event.
-  const bannerEvent: {
-    eyebrow: string
-    category: string
-    title: string
-    meta: string
-    extraMeta?: string
-  } | null = (() => {
-    if (inThemaPhase) {
-      if (!nextLive) return null
-      return {
-        eyebrow: 'Nächstes Live',
-        category: 'Live-Stream',
-        title: 'Kundalini Yoga Live',
-        meta: `${formatFullDateDE(toISODate(nextLive.date))} · ${formatTime(nextLive.time)}`,
-        extraMeta: LIVE_SLOT_LABEL,
-      }
-    }
-    if (!nextEvent) return null
-    return {
-      eyebrow: 'Nächstes Event',
-      category: getCategoryLabel(nextEvent.ev.category),
-      title: nextEvent.ev.title,
-      meta: `${formatFullDateDE(nextEvent.ev.date)} · ${formatTime(nextEvent.ev.time)}`,
-    }
-  })()
   const kriyaCd = diffToCountdown(KRIYA_END, now)
   const kriyaElapsedDays = (() => {
     const ms = today.getTime() - KRIYA_START.getTime()
@@ -399,43 +337,6 @@ export default function ProgrammContent() {
           color: ${C.textSoft};
         }
 
-        .countdown-banner {
-          background: linear-gradient(135deg, rgba(211,188,118,0.20), rgba(184,154,74,0.18));
-          border: 1px solid rgba(184,154,74,0.40);
-          border-radius: 16px;
-          padding: 22px 24px;
-          margin-bottom: 32px;
-          display: flex;
-          flex-wrap: wrap;
-          align-items: center;
-          gap: 18px 28px;
-        }
-        .countdown-banner__eyebrow {
-          font-size: 11px;
-          letter-spacing: 0.18em;
-          text-transform: uppercase;
-          color: ${C.textMuted};
-          margin: 0 0 6px;
-        }
-        .countdown-banner__title {
-          font-family: 'Cormorant Garamond', serif;
-          font-size: 22px;
-          font-weight: 500;
-          color: ${C.text};
-          margin: 0;
-          line-height: 1.2;
-        }
-        .countdown-banner__meta {
-          font-size: 13px;
-          color: ${C.textSoft};
-          margin: 6px 0 0;
-        }
-        .countdown-banner__ticker {
-          margin-left: auto;
-          display: flex;
-          gap: 10px;
-          flex-wrap: wrap;
-        }
 
         .countdown-cell {
           min-width: 64px;
@@ -774,8 +675,6 @@ export default function ProgrammContent() {
         }
 
         @media (max-width: 600px) {
-          .countdown-banner { padding: 18px; }
-          .countdown-banner__ticker { margin-left: 0; width: 100%; }
           .countdown-cell { flex: 1; min-width: 0; }
         }
       `}</style>
@@ -790,34 +689,6 @@ export default function ProgrammContent() {
           </p>
         </header>
 
-        {bannerEvent && cd && (
-          <div className="countdown-banner" aria-live="polite">
-            <div>
-              <p className="countdown-banner__eyebrow">
-                {bannerEvent.eyebrow} · {bannerEvent.category}
-              </p>
-              <p className="countdown-banner__title">{bannerEvent.title}</p>
-              <p className="countdown-banner__meta">{bannerEvent.meta}</p>
-              {bannerEvent.extraMeta && (
-                <p className="countdown-banner__meta">{bannerEvent.extraMeta}</p>
-              )}
-            </div>
-            <div className="countdown-banner__ticker">
-              <div className="countdown-cell">
-                <div className="countdown-cell__num">{cd.days}</div>
-                <div className="countdown-cell__label">Tage</div>
-              </div>
-              <div className="countdown-cell">
-                <div className="countdown-cell__num">{pad(cd.hours)}</div>
-                <div className="countdown-cell__label">Std</div>
-              </div>
-              <div className="countdown-cell">
-                <div className="countdown-cell__num">{pad(cd.minutes)}</div>
-                <div className="countdown-cell__label">Min</div>
-              </div>
-            </div>
-          </div>
-        )}
 
         <div className="kriya-challenge" aria-live="polite">
           <div className="kriya-challenge__head">
