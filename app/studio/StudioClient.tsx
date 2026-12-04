@@ -101,10 +101,6 @@ function recTime(f: { name?: string; mtime?: number }): string {
   return '-'
 }
 
-function localDateStr(d: Date): string {
-  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`
-}
-
 function defaultSlotTime(date: string, slot: 1 | 2 | 3): string {
   // Slot 3: Sonntags-Programmslot 20:30 (Europe/Berlin) - feste Zeit.
   if (slot === 3) return '20:30'
@@ -182,13 +178,19 @@ function buildSlots(): SlotDef[] {
 
 // Die Kalendertage der Studio-Ansicht (heute + 13 Tage).
 function buildDays(count: number): { date: string; label: string; dow: number }[] {
-  const now = new Date()
   const DAYS = ['So', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa']
   const MONTHS = ['Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez']
   const days: { date: string; label: string; dow: number }[] = []
+  // Startdatum in Europe/Berlin - mit dem Browser-Datum verrutschte die
+  // Tagesliste an den Tagesgrenzen um einen Tag.
+  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
+  const [ty, tm, td] = todayStr.split('-').map(Number)
+  const base = Date.UTC(ty, tm - 1, td)
   for (let i = 0; i < count; i++) {
-    const d = new Date(now); d.setDate(now.getDate() + i); d.setHours(0, 0, 0, 0)
-    days.push({ date: localDateStr(d), label: `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`, dow: d.getDay() })
+    const d = new Date(base + i * 86400000)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    const date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
+    days.push({ date, label: `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`, dow: d.getUTCDay() })
   }
   return days
 }
@@ -1422,6 +1424,28 @@ export default function StudioClient() {
                     // in die Spalten 1+2 (Index-Matching der uebrigen Slots).
                     const slot3Job = slot3 ? matchJob(slot3, status.scheduled, baseSlotTime(slot3.date, 3)) : undefined
                     const jobs12 = slot3Job ? status.scheduled.filter(j => j.id !== slot3Job.id) : status.scheduled
+                    // Heute zuerst nach Uhrzeit zuordnen: die Studio-API liefert bereits
+                    // gelaufene Jobs nicht mehr zurueck. Bei rein positioneller Zuordnung
+                    // rueckte dadurch der 10:00-Slot in Spalte 1 und Spalte 2 sah leer aus
+                    // (Vorschlag 'jetzt+3h'). Jobs ohne passende Slot-Zeit (Ad-hoc) landen
+                    // danach positionell auf den freien Spalten.
+                    const todayBerlinDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
+                    const isTodayRow = slot1.date === todayBerlinDate
+                    const todayJobBySlot = new Map<number, ScheduledJob | undefined>()
+                    if (isTodayRow) {
+                      const used = new Set<string>()
+                      for (const s of [slot1, slot2]) {
+                        if (!s) continue
+                        const near = matchJob(s, jobs12, baseSlotTime(s.date, s.slot))
+                        if (near && !used.has(near.id)) { todayJobBySlot.set(s.slot, near); used.add(near.id) }
+                      }
+                      const rest = dayJobsFor(slot1, jobs12).filter(j => !used.has(j.id))
+                      for (const s of [slot1, slot2]) {
+                        if (!s || todayJobBySlot.has(s.slot)) continue
+                        const next = rest.find(j => !used.has(j.id))
+                        if (next) { todayJobBySlot.set(s.slot, next); used.add(next.id) }
+                      }
+                    }
                     return (
                       <tr key={date} style={{ borderBottom: `1px solid ${C.border}`, background: rowIdx % 2 === 0 ? 'transparent' : 'rgba(221,213,200,.15)' }}>
                         <td style={{ padding: '10px 12px', color: C.muted, whiteSpace: 'nowrap', fontSize: 12, fontWeight: 500 }}>{slot1.label}</td>
@@ -1430,12 +1454,12 @@ export default function StudioClient() {
                           const t = getSlotTime(slot)
                           const baseT = baseSlotTime(slot.date, slot.slot)
                           const todayBerlinDate = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
-                          const isToday = slot.date === todayBerlinDate
+                          const isToday = isTodayRow
                           // Today: positional (ad-hoc jobs can be at any time).
                           // Future: proximity to base slot time (prevents cross-slot assignment).
                           const job = slot.slot === 3 ? slot3Job : (
                             isToday
-                              ? dayJobsFor(slot, jobs12)[slot.slot - 1]
+                              ? todayJobBySlot.get(slot.slot)
                               : matchJob(slot, jobs12, baseT)
                           )
                           // isPast uses the today-adjusted time so today's empty slots still
@@ -1481,6 +1505,12 @@ export default function StudioClient() {
                                   <input type="time" value={t}
                                     onChange={e => setSlotTimes(prev => ({ ...prev, [slotKey(slot)]: e.target.value }))}
                                     style={inputStyle} />
+                                    {isToday && (
+                                      <span style={{ fontSize: 10, color: C.faint }}
+                                        title="Heute: Vorschlag = jetzt + 1 Minute, damit die Uhrzeit noch in der Zukunft liegt.">
+                                        heute: ad-hoc
+                                      </span>
+                                    )}
                                   {slot.slot === 3 ? (
                                     <>
                                       <button onClick={() => assignLiveSlot(slot)} style={{ ...btnSmall('danger'), fontWeight: 700 }}
@@ -1784,8 +1814,14 @@ function isoToLocalInput(iso?: string | null): string {
   if (!iso) return ''
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return ''
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`
+  // Europe/Berlin - wie alle anderen Zeitangaben im Studio. Ohne timeZone
+  // zeigte das Formular die Browser-Zeitzone (1 h zu frueh bei CET).
+  const parts = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Europe/Berlin', year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(d)
+  const get = (t: string) => parts.find(x => x.type === t)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
 }
 
 function fmtWindow(starts?: string | null, ends?: string | null): string {
