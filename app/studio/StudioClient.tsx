@@ -388,6 +388,32 @@ function LiveMonitorIframe({ liveKey }: { liveKey: number }) {
   )
 }
 
+// Live-Uhr: zeigt die aktuelle Zeit in Europe/Berlin (alle Slot-Zeiten im
+// Studio sind Berliner Zeit) und zum Vergleich die UTC-Zeit des Servers.
+function BerlinClock() {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [])
+  const fmt = (tz: string, opts: Intl.DateTimeFormatOptions) =>
+    new Intl.DateTimeFormat('de-DE', { timeZone: tz, hourCycle: 'h23', ...opts }).format(now)
+  return (
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+      <span style={{ fontSize: 17, fontWeight: 700, color: C.text, fontVariantNumeric: 'tabular-nums' }}>
+        {fmt('Europe/Berlin', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+      </span>
+      <span style={{ fontSize: 11, fontWeight: 700, color: C.muted, letterSpacing: 0.6 }}>BERLIN</span>
+      <span style={{ fontSize: 12, color: C.faint, fontVariantNumeric: 'tabular-nums' }}>
+        {fmt('UTC', { hour: '2-digit', minute: '2-digit', second: '2-digit' })} UTC
+      </span>
+      <span style={{ fontSize: 11, color: C.faint }}>
+        {fmt('Europe/Berlin', { weekday: 'short', day: '2-digit', month: '2-digit' })}
+      </span>
+    </div>
+  )
+}
+
 export default function StudioClient() {
   const [files, setFiles] = useState<FileEntry[]>([])
 
@@ -1177,6 +1203,12 @@ export default function StudioClient() {
         </div>
       )}
 
+      <div style={{ maxWidth: 1400, margin: '0 auto', padding: isMobile ? '12px' : '18px 20px 0', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+        <BerlinClock />
+        <div style={{ fontSize: 11, color: C.faint }}>
+          Slot-Zeiten: 06:30 (Mo-Fr) · 07:00 (Sa/So) · 10:00 · So 20:30 — alle Zeiten Europe/Berlin
+        </div>
+      </div>
       <div style={{ maxWidth: 1400, margin: '0 auto', padding: isMobile ? '12px' : '20px', display: 'grid', gridTemplateColumns: isMobile ? '1fr' : '360px 1fr', gap: isMobile ? 12 : 20 }}>
 
         {otherUploads.length > 0 && !uploading && (
@@ -1462,11 +1494,13 @@ export default function StudioClient() {
                               ? todayJobBySlot.get(slot.slot)
                               : matchJob(slot, jobs12, baseT)
                           )
-                          // isPast uses the today-adjusted time so today's empty slots still
-                          // show the input field (allowing ad-hoc scheduling).
-                          const [hh, mm] = t.split(':').map(Number)
-                          const slotDt = berlinToUTC(slot.date, hh, mm)
-                          const isPast = slotDt.getTime() < Date.now()
+                          // Vergangenheit richtet sich nach der regulaeren Slot-Zeit (06:30/07:00,
+                          // 10:00, 20:30). Sonst wuerde ein heute bereits gelaufener Slot nachmittags
+                          // als leerer Slot mit Vorschlag jetzt+3h dastehen (sieht aus wie ein
+                          // falscher Zeitplan).
+                          const [bhh, bmm] = baseSlotTime(slot.date, slot.slot).split(':').map(Number)
+                          const baseDt = berlinToUTC(slot.date, bhh, bmm)
+                          const isPast = baseDt.getTime() < Date.now()
                           return (
                             // Ohne Sonntags-Slot 3 spaltet Slot 2 die Spalte mit,
                             // damit die Zeile wie vorher aussieht.
@@ -1505,12 +1539,6 @@ export default function StudioClient() {
                                   <input type="time" value={t}
                                     onChange={e => setSlotTimes(prev => ({ ...prev, [slotKey(slot)]: e.target.value }))}
                                     style={inputStyle} />
-                                    {isToday && (
-                                      <span style={{ fontSize: 10, color: C.faint }}
-                                        title="Heute: Vorschlag = jetzt + 1 Minute, damit die Uhrzeit noch in der Zukunft liegt.">
-                                        heute: ad-hoc
-                                      </span>
-                                    )}
                                   {slot.slot === 3 ? (
                                     <>
                                       <button onClick={() => assignLiveSlot(slot)} style={{ ...btnSmall('danger'), fontWeight: 700 }}
