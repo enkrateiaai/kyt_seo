@@ -133,8 +133,8 @@ function defaultSlotTime(date: string, slot: 1 | 2 | 3): string {
   const slot1 = `${String(Math.floor(slot1Min / 60) % 24).padStart(2, '0')}:${String(slot1Min % 60).padStart(2, '0')}`
   if (slot === 1) return slot1
 
-  // Slot 2: baseSlot2 or slot-1 + 3h, whichever is later.
-  const slot2Min = Math.max(toMin(baseSlot2), slot1Min + 3 * 60)
+  // Slot 2: baseSlot2 oder (jetzt + 1 Min), das Latere gewinnt.
+  const slot2Min = Math.max(toMin(baseSlot2), curH * 60 + curM + 1)
   return `${String(Math.floor(slot2Min / 60) % 24).padStart(2, '0')}:${String(slot2Min % 60).padStart(2, '0')}`
 }
 
@@ -1544,7 +1544,7 @@ export default function StudioClient() {
                                     {isToday && t !== baseSlotTime(slot.date, slot.slot) && (
                                       <span style={{ fontSize: 10, color: C.faint }}
                                         title="Vorschlag fuer heute: ad-hoc, damit die Zeit noch in der Zukunft liegt.">
-                                        {slot.slot === 1 ? 'jetzt + 1 Min' : 'jetzt + 3 h'}
+                                        {'jetzt + 1 Min'}
                                       </span>
                                     )}
                                   {slot.slot === 3 ? (
