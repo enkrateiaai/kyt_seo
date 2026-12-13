@@ -471,6 +471,10 @@ export default function StudioClient() {
   const [autoFilling, setAutoFilling] = useState(false)
   // Gewichtete Auswahl: neuere Videos deutlich haeufiger, aeltere bleiben moeglich.
   const [autoFillWeighted, setAutoFillWeighted] = useState(true)
+  // 05:00-Routine: darf sie die Videos der Slots taeglich neu auswuerfeln?
+  // Standard: NEIN - der 05:00-Job repariert dann nur kaputte Slots.
+  const [dailyReplan, setDailyReplan] = useState(false)
+  const [dailyReplanBusy, setDailyReplanBusy] = useState(false)
   const ownSessionIdRef = useRef<string>('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const slots = buildSlots()
@@ -665,6 +669,17 @@ export default function StudioClient() {
   useEffect(() => {
     setHistory(loadHistory())
     backfillHistory()
+  }, [])
+
+  // Flag-Status der 05:00-Routine laden (AN = Videos werden taeglich neu belegt).
+  useEffect(() => {
+    async function loadDailyReplan() {
+      try {
+        const r = await fetch('/api/studio/daily-replan')
+        if (r.ok) { const d = await r.json(); setDailyReplan(!!d.enabled) }
+      } catch {}
+    }
+    loadDailyReplan()
   }, [])
 
   useEffect(() => {
@@ -974,6 +989,27 @@ export default function StudioClient() {
   }
 
   const [deletingName, setDeletingName] = useState<string | null>(null)
+
+  // 05:00-Routine ein-/ausschalten. Der Cron-Job liest dieselbe Flag-Datei.
+  async function toggleDailyReplan(on: boolean) {
+    setDailyReplanBusy(true)
+    try {
+      const res = await fetch('/api/studio/daily-replan', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: on }),
+      })
+      const d = await res.json().catch(() => ({}))
+      if (res.ok) {
+        setDailyReplan(on)
+        flash(on ? '05:00-Routine: Videos werden taeglich neu belegt' : '05:00-Routine: repariert nur noch kaputte Slots')
+      } else {
+        flash(d.error || `Fehler ${res.status}`, true)
+      }
+    } catch {
+      flash('Fehler beim Speichern der Option', true)
+    }
+    setDailyReplanBusy(false)
+  }
 
   // Bestehende Video-Slots neu zufaellig belegen (gleiche Zeit, neue Videos).
   // Nur ab morgen - heutige Slots bleiben unangetastet.
@@ -1524,6 +1560,14 @@ export default function StudioClient() {
                 style={{ ...btnSmall('ghost'), marginLeft: 2, opacity: (autoFilling || files.length === 0) ? 0.5 : 1, cursor: (autoFilling || files.length === 0) ? 'not-allowed' : 'pointer' }}>
                 {autoFilling ? '…' : 'Slots neu belegen'}
               </button>
+              <label
+                title="05:00-Routine: AN = die Videos der Slots werden taeglich neu ausgewuerfelt. AUS = der Job repariert nur kaputte Slots, vorhandene Videos bleiben stehen."
+                style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: C.muted, cursor: dailyReplanBusy ? 'wait' : 'pointer', marginLeft: 4 }}>
+                <input type="checkbox" checked={dailyReplan} disabled={dailyReplanBusy}
+                  onChange={e => toggleDailyReplan(e.target.checked)}
+                  style={{ width: 14, height: 14, margin: 0, cursor: dailyReplanBusy ? 'wait' : 'pointer' }} />
+                05:00 täglich neu belegen
+              </label>
             </div>
 
             <div style={{ overflowX: 'auto' }}>
