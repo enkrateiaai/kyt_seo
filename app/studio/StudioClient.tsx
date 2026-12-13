@@ -469,6 +469,8 @@ export default function StudioClient() {
   const [autoFillN, setAutoFillN] = useState(3)
   const [autoFillDays, setAutoFillDays] = useState(7)
   const [autoFilling, setAutoFilling] = useState(false)
+  // Gewichtete Auswahl: neuere Videos deutlich haeufiger, aeltere bleiben moeglich.
+  const [autoFillWeighted, setAutoFillWeighted] = useState(true)
   const ownSessionIdRef = useRef<string>('')
   const fileInputRef = useRef<HTMLInputElement>(null)
   const slots = buildSlots()
@@ -973,10 +975,84 @@ export default function StudioClient() {
 
   const [deletingName, setDeletingName] = useState<string | null>(null)
 
+  // Bestehende Video-Slots neu zufaellig belegen (gleiche Zeit, neue Videos).
+  // Nur ab morgen - heutige Slots bleiben unangetastet.
+  async function replanSlots() {
+    if (files.length === 0) { flash('Keine Videos vorhanden'); return }
+    const now = new Date()
+    const todayBerlin = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
+    const tomorrowBerlin = new Date(now.getTime() + 86400000)
+      .toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
+
+    const videoJobs = (status.scheduled || []).filter(j => {
+      if ((j.mode || 'video') !== 'video') return false
+      if (!j.filename) return false
+      const d = new Date(j.datetime).toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
+      return d >= tomorrowBerlin
+    })
+    if (videoJobs.length === 0) { flash('Keine Video-Slots ab morgen zum Umplanen'); return }
+    if (!confirm(`${videoJobs.length} Slot(s) ab morgen neu belegen? Heutige Slots bleiben unverändert.`)) return
+
+    setAutoFilling(true)
+    const pool = [...files].sort((a, b) => b.mtime - a.mtime).slice(0, autoFillN)
+    const HALB_LEBENSDAYS = 3
+    const KEILE = 1.2
+    const newestMtime = pool.length ? pool[0].mtime : 0
+    const pickFile = () => {
+      if (!autoFillWeighted) return pool[Math.floor(Math.random() * pool.length)]
+      const weights = pool.map(f => {
+        const ageDays = Math.max(0, (newestMtime - f.mtime) / 86400000)
+        return Math.max((HALB_LEBENSDAYS / (ageDays + 1)) ** KEILE, 1e-6)
+      })
+      const total = weights.reduce((a, b) => a + b, 0)
+      let r = Math.random() * total
+      for (let i = 0; i < pool.length; i++) {
+        r -= weights[i]
+        if (r <= 0) return pool[i]
+      }
+      return pool[pool.length - 1]
+    }
+
+    let changed = 0
+    for (const job of videoJobs) {
+      const file = pickFile()
+      await fetch(`${API}/stream/schedule/${job.id}`, { method: 'DELETE' })
+      const r = await fetch(`${API}/stream/schedule`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ filename: file.name, datetime: job.datetime, mode: 'video', streamKey: 'live' }),
+      })
+      if (r.ok) changed++
+    }
+    await loadStatus()
+    flash(`${changed} Slot(s) neu belegt`)
+    setAutoFilling(false)
+  }
+
   async function autoFillSlots() {
     if (files.length === 0) { flash('Keine Videos vorhanden'); return }
     setAutoFilling(true)
     const recentFiles = [...files].sort((a, b) => b.mtime - a.mtime).slice(0, autoFillN)
+    // Gewichtete Auswahl: je aelter ein Video, desto kleiner sein Gewicht.
+    // Gewicht = (HALB_LEBENSDAYS / (Alter_Tage + 1)) ^ KEILE  -> neuere deutlich haeufiger,
+    // aeltere bleiben mit kleinem Restgewicht waehlbar (nie 0).
+    const HALB_LEBENSDAYS = 3
+    const KEILE = 1.2
+    const newestMtime = recentFiles.length ? recentFiles[0].mtime : 0
+    const weightFor = (mtime: number) => {
+      const ageDays = Math.max(0, (newestMtime - mtime) / 86400000)
+      return Math.max((HALB_LEBENSDAYS / (ageDays + 1)) ** KEILE, 1e-6)
+    }
+    const pickFile = () => {
+      if (!autoFillWeighted) return recentFiles[Math.floor(Math.random() * recentFiles.length)]
+      const weights = recentFiles.map(f => weightFor(f.mtime))
+      const total = weights.reduce((a, b) => a + b, 0)
+      let r = Math.random() * total
+      for (let i = 0; i < recentFiles.length; i++) {
+        r -= weights[i]
+        if (r <= 0) return recentFiles[i]
+      }
+      return recentFiles[recentFiles.length - 1]
+    }
     const now = new Date()
     const todayBerlin = new Date().toLocaleDateString('en-CA', { timeZone: 'Europe/Berlin' })
     const cutoff = new Date(now); cutoff.setDate(cutoff.getDate() + autoFillDays)
@@ -994,7 +1070,7 @@ export default function StudioClient() {
       const [h, m] = t.split(':').map(Number)
       const when = berlinToUTC(slot.date, h, m)
       if (when <= now) continue
-      const file = recentFiles[Math.floor(Math.random() * recentFiles.length)]
+      const file = pickFile()
       const res = await apiCall('/stream/schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1434,6 +1510,19 @@ export default function StudioClient() {
               <button onClick={autoFillSlots} disabled={autoFilling || files.length === 0}
                 style={{ ...btnSmall('gold'), marginLeft: 2, opacity: (autoFilling || files.length === 0) ? 0.5 : 1, cursor: (autoFilling || files.length === 0) ? 'not-allowed' : 'pointer' }}>
                 {autoFilling ? '…' : 'Leere Slots füllen'}
+              </button>
+              <label
+                title="Gewichtet: neuere Videos deutlich häufiger auswählen, ältere bleiben möglich. Ohne Häkchen: alle Videos gleich wahrscheinlich."
+                style={{ display: 'flex', alignItems: 'center', gap: 5, fontSize: 11, color: C.muted, cursor: 'pointer', marginLeft: 4 }}>
+                <input type="checkbox" checked={autoFillWeighted}
+                  onChange={e => setAutoFillWeighted(e.target.checked)}
+                  style={{ width: 14, height: 14, margin: 0, cursor: 'pointer' }} />
+                Gewichtet
+              </label>
+              <button onClick={replanSlots} disabled={autoFilling || files.length === 0}
+                title="Bestehende Video-Slots ab morgen neu zufaellig belegen (heutige bleiben unveraendert)"
+                style={{ ...btnSmall('ghost'), marginLeft: 2, opacity: (autoFilling || files.length === 0) ? 0.5 : 1, cursor: (autoFilling || files.length === 0) ? 'not-allowed' : 'pointer' }}>
+                {autoFilling ? '…' : 'Slots neu belegen'}
               </button>
             </div>
 

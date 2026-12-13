@@ -32,6 +32,9 @@ CLEANUP_AFTER_H = 2
 
 SLOT1 = {0: (6, 30), 1: (6, 30), 2: (6, 30), 3: (6, 30), 4: (6, 30), 5: (7, 0), 6: (7, 0)}
 SLOT2 = (10, 0)
+# Gewichtung: neuere Videos deutlich haeufiger, aeltere bleiben waehlbar.
+HALB_LEBENSDAYS = 3.0
+KEILE = 1.2
 
 _TOKEN = None
 
@@ -77,7 +80,22 @@ def media_pool(size=10):
         if name:
             entries.append((float(f.get("mtime") or 0), name))
     entries.sort(key=lambda p: p[0])
-    return [name for _, name in entries[-size:]]
+    return entries[-size:]
+
+
+def pick_weighted(entries):
+    """Gewichtet waehlen: neuere Videos haeufiger, aeltere bleiben moeglich.
+
+    Gewicht = (HALB_LEBENSDAYS / (Alter_Tage + 1)) ** KEILE
+    """
+    if not entries:
+        return None
+    newest = max(m for m, _ in entries)
+    weights = []
+    for mtime, _name in entries:
+        age_days = max(0.0, (newest - mtime) / 86400.0)
+        weights.append(max((HALB_LEBENSDAYS / (age_days + 1.0)) ** KEILE, 1e-6))
+    return random.choices(entries, weights=weights, k=1)[0][1]
 
 
 def parse_dt(raw):
@@ -161,9 +179,8 @@ def main():
     pool = media_pool(args.video_pool)
     if not pool:
         print("  WARN Mediathek leer - keine Video-Slots geplant")
-    print(f"  Mediathek-Pool: {len(pool)} Video(s) - Auswahl zufaellig")
-    queue = list(pool)
-    random.shuffle(queue)
+    print(f"  Mediathek-Pool: {len(pool)} Video(s) - Auswahl gewichtet (neuere haeufiger)")
+    used = set()
 
     # 3) Fehlende Slots der naechsten N Tage anlegen.
     wanted = planned_slots(args.days)
@@ -186,10 +203,15 @@ def main():
         if is_live:
             payload = {"filename": None, "datetime": iso, "mode": "live", "streamKey": "live"}
         else:
-            if not queue:
-                queue = list(pool)
-                random.shuffle(queue)
-            video = queue.pop() if queue else None
+            # Gewichtete Auswahl ohne Zuruecklegen: jedes Video im Pool wird
+            # hoechstens einmal fuer diesen Lauf vergeben.
+            candidates = [e for e in pool if e[1] not in used]
+            if not candidates:
+                candidates = list(pool)
+                used.clear()
+            video = pick_weighted(candidates)
+            if video:
+                used.add(video)
             payload = {"filename": video, "datetime": iso, "mode": "video"}
         if args.dry_run:
             print(f"[dry] POST {iso} {slot:%a %d.%m. %H:%M} Berlin "
