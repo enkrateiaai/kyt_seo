@@ -18,7 +18,7 @@ A Next.js 16 app that powers the public Kundalini Yoga Tribe site, including:
 - Studio (live stream studio, integrated with SRS + Flask on Enkra)
 - Shop (PayPal integration)
 
-The repo is a single Next.js project deployed as a container image to a Raspberry Pi 4 (`vrouwtje`).
+The repo is a single Next.js project deployed as a container image to a Raspberry Pi 4 (`senorita`).
 
 ---
 
@@ -28,10 +28,10 @@ The repo is a single Next.js project deployed as a container image to a Raspberr
 |---|---|---|
 | Source | `github.com/enkrateiaai/kyt_seo` | branch `main` is production |
 | Container registry | `ghcr.io/enkrateiaai/kyt-seo` | tags: `latest`, `prod-nightly`, `snap-YYYYMMDD`, `<sha>` |
-| Production host | `vrouwtje` (Raspberry Pi 4, 2 GB RAM) | user `vik`, SSH via Tailscale |
+| Production host | `senorita` (Raspberry Pi 4, 2 GB RAM) | user `vik`, SSH via Tailscale |
 | Production IP (Tailscale) | `100.90.161.78` | GitHub Actions reaches it via Tailscale |
 | Domain | `kundaliniyogatribe.de` | Cloudflare DNS |
-| Tunnel | `cloudflared-kyt-production` container on vrouwtje | Cloudflare account owned by Viktor |
+| Tunnel | `cloudflared-kyt-production` container on senorita | Cloudflare account owned by Viktor |
 | App port | container `:3000`, host `:3010` | nginx / cloudflared fronts it |
 | Public site | `https://kundaliniyogatribe.de/` | terminates at cloudflared, forwards to localhost:3010 |
 
@@ -98,7 +98,7 @@ Pipeline:
    - `<commit-sha>`
    - `snap-<UTC date YYYYMMDD>`
 3. **connect Tailscale** — uses `TS_AUTHKEY` secret
-4. **deploy to vrouwtje** — over Tailscale SSH as `vik@100.90.161.78`:
+4. **deploy to senorita** — over Tailscale SSH as `vik@100.90.161.78`:
    ```
    docker pull ghcr.io/enkrateiaai/kyt-seo:<sha>
    docker tag kyt-seo:stable kyt-seo:rollback 2>/dev/null || true
@@ -133,7 +133,7 @@ Earlier images are recoverable from GHCR tags (`prod-nightly`, `snap-YYYYMMDD`, 
 
 ## 6. Environment
 
-Container reads env from `/home/vik/docker/kyt-seo/.env.local` on vrouwtje. **Never commit this file.**
+Container reads env from `/home/vik/docker/kyt-seo/.env.local` on senorita. **Never commit this file.**
 
 Variables used (names only, values live in `.env.local` on host):
 
@@ -158,7 +158,7 @@ GitHub repo secrets also include `TS_AUTHKEY` (Tailscale) and `SSH_DEPLOY_KEY` (
 ```bash
 curl -sI -o /dev/null -w "%{http_code}\n" https://kundaliniyogatribe.de/
 ```
-Expect `200`. Anything else → check `docker ps` on vrouwtje.
+Expect `200`. Anything else → check `docker ps` on senorita.
 
 ### Container health
 ```bash
@@ -166,7 +166,7 @@ ssh vik@100.90.161.78 'docker ps --format "{{.Names}}\t{{.Status}}" | grep kyt-s
 ```
 Look for `Up X minutes (healthy)`.
 
-### Disk / memory pressure on vrouwtje
+### Disk / memory pressure on senorita
 ```bash
 ssh vik@100.90.161.78 'df -h / && free -h && vcgencmd measure_temp'
 ```
@@ -191,7 +191,7 @@ ssh vik@100.90.161.78 'docker logs --tail 200 kyt-seo'
 - **`/studio` talks to Flask on Enkra** — `/api/live-local-status` and `/api/stream/switch` route to the SRS control plane on `enkra:8088`. If the studio shows stale data, check Enkra Flask + SRS, not this repo. See `~/srs-studio-handover.md`.
 - **`BACKLOG.md` is read by the user via conversation** — Viktor says "schau in den backlog" to make the LLM ingest the file. Don't move/rename it.
 - **frauchen handoffs are unrelated** — `frauchen-handoff.md` and `frauchen-solar-handoff.md` in this repo root are about a different (solar/inverter) project. Do not edit them as part of KYT work.
-- **No Vercel** — the README mentions `vercel --prod` as legacy. Production is GH Actions → vrouwtje, not Vercel.
+- **No Vercel** — the README mentions `vercel --prod` as legacy. Production is GH Actions → senorita, not Vercel.
 - **Cloudflare Tunnel is on a different account than Charan** — do not reuse Charan's tunnel or tokens.
 - **Studio GDrive browser** is part of the live studio, not regular Drive sharing. Token lives on Enkra, not in this repo.
 
@@ -202,12 +202,12 @@ ssh vik@100.90.161.78 'docker logs --tail 200 kyt-seo'
 ```
 Site down?
 ├── HTTP 5xx
-│   ├── docker ps on vrouwtje → container not running? → restart or redeploy
+│   ├── docker ps on senorita → container not running? → restart or redeploy
 │   ├── container restarting? → docker logs kyt-seo (last 200 lines)
-│   └── container running but 5xx? → curl localhost:3010 from vrouwtje directly
+│   └── container running but 5xx? → curl localhost:3010 from senorita directly
 ├── HTTP 502/504
 │   ├── cloudflared-kyt-production not running → docker logs cloudflared-kyt-production
-│   └── tunnel config drift → check /home/vik/docker/cloudflared/ on vrouwtje
+│   └── tunnel config drift → check /home/vik/docker/cloudflared/ on senorita
 └── HTTP 200 but content broken
     └── specific page? → check BACKLOG.md, then redeploy previous image
 ```
@@ -242,7 +242,7 @@ When you realize you need a secret, stop and ask in this exact format:
 >
 > Please provide it via the most secure channel you prefer:
 > - Paste into chat (acceptable here — this conversation is the operational channel)
-> - Add it directly to the host file `/home/vik/docker/kyt-seo/.env.local` on vrouwtje
+> - Add it directly to the host file `/home/vik/docker/kyt-seo/.env.local` on senorita
 > - Add it as a GitHub repo secret under Settings → Secrets and variables → Actions
 >
 > After providing, I'll continue with **[the exact next step I will take]**.
@@ -259,17 +259,17 @@ When you realize you need a secret, stop and ask in this exact format:
 
 1. **Use it once** for the immediate task
 2. **Persist it in the right place** (host file or repo secret) and tell Viktor where you put it
-3. **Do not echo it back** in subsequent messages — refer to it by name only ("the Redis URL is set on vrouwtje")
+3. **Do not echo it back** in subsequent messages — refer to it by name only ("the Redis URL is set on senorita")
 4. **Suggest rotation timing** — note in your final message if the secret should be rotated soon
 
 ### The map of where secrets live
 
 | Purpose | Where |
 |---|---|
-| Runtime env (Redis, Clerk, PayPal) | `/home/vik/docker/kyt-seo/.env.local` on vrouwtje |
+| Runtime env (Redis, Clerk, PayPal) | `/home/vik/docker/kyt-seo/.env.local` on senorita |
 | Build-time env (same names) | GitHub repo secrets → injected via `Dockerfile.deploy` build args |
 | GitHub Actions secrets | Repo Settings → Secrets: `CLERK_SECRET_KEY`, `REDIS_URL`, `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET`, `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `TS_AUTHKEY`, `SSH_DEPLOY_KEY` |
-| Cloudflare tunnel token | `cloudflared-kyt-production` container on vrouwtje, mounted via env or config file |
+| Cloudflare tunnel token | `cloudflared-kyt-production` container on senorita, mounted via env or config file |
 | Tailscale auth key | GitHub repo secret `TS_AUTHKEY` (rotates) |
 | SSH keypair for deploy | Public key in `vik@100.90.161.78`'s `~/.ssh/authorized_keys`; private key in `SSH_DEPLOY_KEY` repo secret |
 

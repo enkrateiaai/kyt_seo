@@ -17,7 +17,7 @@ Bearer-Token noetig. Token holen mit:
 | `GET /api/audit` | Append-only JSONL aller Aktionen |
 | `GET /api/srs/info` | `stream_count`, `streams[].publish.active`, `viewer_count` |
 
-Alternativ auf vrouwtje ueber den Studio-Proxy (Token wird dort gesetzt):
+Alternativ auf senorita ueber den Studio-Proxy (Token wird dort gesetzt):
 `http://127.0.0.1:3010/api/studio-proxy/api/<pfad>`
 
 ## Stores (Container `gdrive-srs-streamer`)
@@ -43,7 +43,7 @@ Alle Agent `kundaliniyogatribe`, Telegram `-1003813295957`, Zeitzone Europe/Amst
 | Fallback Slot 1 (letztes Video) | `28 6 * * 1-5` | `58 6 * * 0,6` |
 | Warnung / Angebot / Fallback Slot 2 | `50 9 * * *` / `55 9 * * *` / `58 9 * * *` | - |
 
-**Der Filler fuer die Vorausplanung sitzt nicht im OpenClaw, sondern auf vrouwtje:**
+**Der Filler fuer die Vorausplanung sitzt nicht im OpenClaw, sondern auf senorita:**
 `/home/vik/bin/kyt-slot-filler.py`, Cron `17 */6 * * *` (vik-Crontab), Log
 `/home/vik/logs/kyt-slot-filler.log`. Er spricht die Studio-API direkt mit dem
 Bearer-Token aus `docker exec kyt-seo printenv STUDIO_API_TOKEN` an

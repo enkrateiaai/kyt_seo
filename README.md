@@ -36,7 +36,7 @@ Auth: `Authorization: Bearer <CLERK_MEMBER_SECRET>` (oder `secret` im Body).
 - **Antwort:** `{ ok, created, userId, email, tier, role, orgId, label, checked }` —
   `checked` ist das Ergebnis des Zurücklesens (Rechte wirklich gesetzt?).
 - Existiert der Nutzer schon, wird nur die Berechtigung aktualisiert (kein Passwort-Reset).
-- Env nötig: `CLERK_MEMBER_SECRET` (siehe `.env.local` auf vrouwtje).
+- Env nötig: `CLERK_MEMBER_SECRET` (siehe `.env.local` auf senorita).
 
 ## Deploy
 vercel --prod

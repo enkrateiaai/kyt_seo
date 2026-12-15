@@ -1,12 +1,12 @@
 ---
 name: kyt-studio-slots
-description: Betrieb und Debugging der KYT-Webinar-Slots (kundaliniyogatribe.de / Studio auf /studio, /webinar-anmeldung). Nutzt werden: Topologie enkra <-> vrouwtje, Studio-API (gdrive-srs-streamer), Slot-Regeln und -Zeiten, die OpenClaw-Slot-Crons, Warum-Termine leer sind, Planen/Pruefen/Freigeben von Live-Slots. Nur fuer KYT/Studio/Slot-/Webinar-Aufgaben.
+description: Betrieb und Debugging der KYT-Webinar-Slots (kundaliniyogatribe.de / Studio auf /studio, /webinar-anmeldung). Nutzt werden: Topologie enkra <-> senorita, Studio-API (gdrive-srs-streamer), Slot-Regeln und -Zeiten, die OpenClaw-Slot-Crons, Warum-Termine leer sind, Planen/Pruefen/Freigeben von Live-Slots. Nur fuer KYT/Studio/Slot-/Webinar-Aufgaben.
 ---
 
 # KYT Studio & Slots
 
 Betrieb der Studio-Slots von Kundalini Yoga Tribe. Alles laeuft ueber **enkra**; der
-oeffentliche KYT-Stack (Next.js `kyt-seo`) laeuft auf dem Pi **vrouwtje**.
+oeffentliche KYT-Stack (Next.js `kyt-seo`) laeuft auf dem Pi **senorita**.
 
 ## Was laeuft wo
 
@@ -15,13 +15,13 @@ oeffentliche KYT-Stack (Next.js `kyt-seo`) laeuft auf dem Pi **vrouwtje**.
 | Studio-/Stream-API (schedule.json, webinar.json, /api/files) | enkra, Container `gdrive-srs-streamer`, Port **3500** | `http://100.117.19.15:3500`, Bearer `STUDIO_API_TOKEN` |
 | Studio-Oberflaeche (Next.js) | enkra, Container `mystudio`, Port **3085** | `http://100.117.19.15:3085` |
 | OpenClaw-Agenten + Cronjobs | enkra, Container `openclaw-openclaw-1` | `openclaw cron list` |
-| KYT-Website / Studio-Proxy | vrouwtje (Pi), Container `kyt-seo` | `http://127.0.0.1:3010/api/studio-proxy/...` (nur lokal auf dem Pi) |
+| KYT-Website / Studio-Proxy | senorita (Pi), Container `kyt-seo` | `http://127.0.0.1:3010/api/studio-proxy/...` (nur lokal auf dem Pi) |
 | KYT-Quellcode | enkra `/Users/enkra/kyt_seo_build/repo` | – |
 
-## Zugangskette (Mac -> vrouwtje)
+## Zugangskette (Mac -> senorita)
 
-Es gibt **keinen** direkten SSH-Zugang von diesem Mac auf vrouwtje. Die funktionierende
-Kette ist Mac -> enkra -> openclaw-Container -> vrouwtje:
+Es gibt **keinen** direkten SSH-Zugang von diesem Mac auf senorita. Die funktionierende
+Kette ist Mac -> enkra -> openclaw-Container -> senorita:
 
 ```bash
 ssh enkra   # auf enkra anmelden
@@ -66,12 +66,12 @@ je fuer Slot 1 (Werktag 20/25/28, Wochenende 50/55/58) und Slot 2 (taeglich
 Mediathek** - sie planen aber **keine Woche im Voraus**.
 
 Slots werden **nicht** 7 Tage im Voraus befuellt - das uebernimmt der
-`kyt-slot-filler.py` auf vrouwtje (siehe unten). Vorausgeplante Slots entstehen
+`kyt-slot-filler.py` auf senorita (siehe unten). Vorausgeplante Slots entstehen
 sonst nur durch Agent-Laeufe oder manuelles Eintragen im Studio.
 
 ## 7-Tage-Fueller (automatisch)
 
-`/home/vik/bin/kyt-slot-filler.py` auf **vrouwtje**, Cron `17 */6 * * *`, Log
+`/home/vik/bin/kyt-slot-filler.py` auf **senorita**, Cron `17 */6 * * *`, Log
 `/home/vik/logs/kyt-slot-filler.log`. Deterministisch, idempotent, ohne LLM:
 
 - plant Slot 1 (06:30 Mo-Fr / 07:00 Sa-So) und Slot 2 (10:00) fuer die naechsten
@@ -91,7 +91,7 @@ ueber die Kette (siehe unten), Dry-Run mit `--dry-run`.
 Slots setzen/entfernen laufen ueber die Studio-API, nicht ueber die Datei:
 
 ```bash
-# auf vrouwtje (Studio-Proxy nimmt den Token mit)
+# auf senorita (Studio-Proxy nimmt den Token mit)
 curl -X POST http://127.0.0.1:3010/api/studio-proxy/api/stream/schedule \
   -H 'Content-Type: application/json' \
   -d '{"filename":"<datei>.mp4","datetime":"<UTC-ISO>","mode":"video"}'
@@ -116,5 +116,5 @@ Details, Endpunkte, Cron-IDs, Store-Dateien und Pitfalls:
 - **Zwei verschiedene Stores:** `schedule.json` = Streams/Live-Slots,
   `webinar.json` = Webinar-Fenster. Nicht verwechseln.
 - **Direkte Backend-Calls liefern 401**, wenn der Bearer-Header fehlt; der
-  Studio-Proxy auf vrouwtje uebernimmt das.
+  Studio-Proxy auf senorita uebernimmt das.
 - **Alle Zeiten in UTC** im Schedule, Anzeige in Europe/Amsterdam.

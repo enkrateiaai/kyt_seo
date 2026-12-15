@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Kompakter Status der KYT-Studio-Slots (Schedule, Termine, optional Cron).
-# Nutzt die einzige funktionierende Kette: Mac -> enkra -> openclaw -> vrouwtje.
+# Nutzt die einzige funktionierende Kette: Mac -> enkra -> openclaw -> senorita.
 set -uo pipefail
 
 ENKRA_SSH=${ENKRA_SSH:-enkra}
